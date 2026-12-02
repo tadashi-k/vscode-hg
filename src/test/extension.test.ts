@@ -420,6 +420,10 @@ describe('vscode-hg extension', () => {
         ignore(['add', 'added.py']);                                                  // A green
         fs.unlinkSync(path.join(root, 'd.txt'));                                      // D red
         fs.writeFileSync(path.join(root, 'newfile.py'), 'print("new file")\n', 'utf8'); // ? grey
+        // populate the Staged Changes group for the capture
+        await vscode.commands.executeCommand('hg.stage',
+            vscode.Uri.file(path.join(root, 'main.py')),
+            vscode.Uri.file(path.join(root, 'added.py')));
         await sleep(1500); // wait for the extension refresh
         await vscode.commands.executeCommand('workbench.view.scm');
         // show the hidden-by-default Repositories section so the row with
