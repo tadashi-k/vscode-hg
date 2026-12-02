@@ -1,8 +1,8 @@
 {
-  "name": "vscode-hg",
-  "displayName": "Mercurial (Hg)",
+  "name": "mercurial-hg",
+  "displayName": "Mercurial(Hg) integration",
   "description": "Mercurial source control integration for VS Code",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "tadashi",
   "license": "MIT",
   "repository": {
@@ -45,6 +45,30 @@
         "command": "hg.add",
         "title": "Add",
         "category": "Mercurial"
+      },
+      {
+        "command": "hg.stage",
+        "title": "Stage Changes",
+        "category": "Mercurial",
+        "icon": "$(add)"
+      },
+      {
+        "command": "hg.unstage",
+        "title": "Unstage Changes",
+        "category": "Mercurial",
+        "icon": "$(remove)"
+      },
+      {
+        "command": "hg.stageAll",
+        "title": "Stage All Changes",
+        "category": "Mercurial",
+        "icon": "$(add)"
+      },
+      {
+        "command": "hg.unstageAll",
+        "title": "Unstage All Changes",
+        "category": "Mercurial",
+        "icon": "$(remove)"
       },
       {
         "command": "hg.revert",
@@ -191,12 +215,42 @@
           "group": "inline"
         },
         {
+          "command": "hg.stageAll",
+          "when": "scmProvider == hg && (scmResourceGroup == working || scmResourceGroup == untracked)",
+          "group": "inline"
+        },
+        {
+          "command": "hg.unstageAll",
+          "when": "scmProvider == hg && scmResourceGroup == staged",
+          "group": "inline"
+        },
+        {
+          "command": "hg.stageAll",
+          "when": "scmProvider == hg && (scmResourceGroup == working || scmResourceGroup == untracked)",
+          "group": "1_modification"
+        },
+        {
+          "command": "hg.unstageAll",
+          "when": "scmProvider == hg && scmResourceGroup == staged",
+          "group": "1_modification"
+        },
+        {
           "command": "hg.clean",
           "when": "scmProvider == hg",
           "group": "1_modification"
         }
       ],
       "scm/resourceState/context": [
+        {
+          "command": "hg.stage",
+          "when": "scmProvider == hg && (scmResourceGroup == working || scmResourceGroup == untracked)",
+          "group": "1_modification"
+        },
+        {
+          "command": "hg.unstage",
+          "when": "scmProvider == hg && scmResourceGroup == staged",
+          "group": "1_modification"
+        },
         {
           "command": "hg.add",
           "when": "scmProvider == hg && (scmResourceGroup == working || scmResourceGroup == untracked)",
@@ -324,5 +378,14 @@
     "@vscode/vsce": "^4.1.1",
     "mocha": "^12.0.3",
     "typescript": "^5.8.0"
+  },
+  "overrides": {
+    "diff": "^9.0.0",
+    "glob": "^15.0.0",
+    "minimatch": "^11.0.10",
+    "serialize-javascript": "^7.1.4"
+  },
+  "allowScripts": {
+    "@vscode/vsce-sign@2.1.1": true
   }
 }

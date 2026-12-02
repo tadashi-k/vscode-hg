@@ -28,7 +28,8 @@ describe('vscode-hg extension', () => {
     before(async function () {
         this.timeout(30000);
         // dev extensions may get a different publisher id than package.json states
-        const ext = vscode.extensions.all.find(e => e.id.endsWith('.vscode-hg'));
+        const ext = vscode.extensions.all.find(e =>
+            e.id.endsWith('.vscode-hg') || e.id.endsWith('.mercurial-hg'));
         if (!ext) {
             throw new Error(`vscode-hg extension not found, have: ${vscode.extensions.all.map(e => e.id).join(', ')}`);
         }
@@ -312,6 +313,79 @@ describe('vscode-hg extension', () => {
         if (parseAnnotateNodes('').length !== 0) {
             throw new Error('empty output must parse to no nodes');
         }
+    });
+
+    it('stages and unstages a modified file into the Staged Changes group', async function () {
+        this.timeout(30000);
+        const repo = api.repositories()[0];
+        const main = vscode.Uri.file(path.join(root, 'main.py'));
+
+        await vscode.commands.executeCommand('hg.stage', main);
+        const staged = repo.stagedGroup.resourceStates.map(r => path.basename(r.resourceUri.fsPath));
+        const working = repo.workingGroup.resourceStates.map(r => path.basename(r.resourceUri.fsPath));
+        if (!staged.includes('main.py') || working.includes('main.py')) {
+            throw new Error(`main.py not staged: staged=[${staged}] working=[${working}]`);
+        }
+
+        await vscode.commands.executeCommand('hg.unstage', main);
+        const working2 = repo.workingGroup.resourceStates.map(r => path.basename(r.resourceUri.fsPath));
+        if (repo.stagedGroup.resourceStates.length !== 0 || !working2.includes('main.py')) {
+            throw new Error(`main.py not back in Changes after unstage: ` +
+                `staged=${repo.stagedGroup.resourceStates.length} working=[${working2}]`);
+        }
+    });
+
+    it('commits only the staged changes when the staged group is not empty', async function () {
+        this.timeout(30000);
+        const repo = api.repositories()[0];
+        await vscode.commands.executeCommand('hg.stage', vscode.Uri.file(path.join(root, 'main.py')));
+
+        await vscode.commands.executeCommand('hg.commit', 'staged-only commit from integration test');
+        await sleep(500); // post-commit refresh
+
+        const log = execFileSync('hg', ['log', '-l', '1', '--template', '{desc}'],
+            { cwd: root, env: HG_TEST_ENV }).toString();
+        if (!log.includes('staged-only commit from integration test')) {
+            throw new Error(`staged-only commit not found in log, got: ${log}`);
+        }
+        const status = execFileSync('hg', ['status', '-mardu'],
+            { cwd: root, env: HG_TEST_ENV }).toString();
+        if (/^M main\.py$/m.test(status)) {
+            throw new Error(`main.py still modified after staged-only commit: ${status}`);
+        }
+        if (!/^\? newfile\.py$/m.test(status)) {
+            throw new Error(`untracked newfile.py must remain uncommitted, got: ${status}`);
+        }
+        if (repo.stagedGroup.resourceStates.length !== 0) {
+            throw new Error('staged group not emptied after commit');
+        }
+        // re-create dirty state for the commit-all test below
+        fs.appendFileSync(path.join(root, 'main.py'), '// test-run change\n', 'utf8');
+    });
+
+    it('stages an untracked file by hg add-ing it and unstages it back', async function () {
+        this.timeout(30000);
+        const repo = api.repositories()[0];
+        const newfile = vscode.Uri.file(path.join(root, 'newfile.py'));
+
+        await vscode.commands.executeCommand('hg.stage', newfile);
+        const status = execFileSync('hg', ['status', '-mardu'],
+            { cwd: root, env: HG_TEST_ENV }).toString();
+        if (!/^A newfile\.py$/m.test(status)) {
+            throw new Error(`newfile.py was not hg add'ed on stage, got: ${status}`);
+        }
+        const staged = repo.stagedGroup.resourceStates.map(r => path.basename(r.resourceUri.fsPath));
+        if (!staged.includes('newfile.py')) {
+            throw new Error(`newfile.py not in staged group, got: [${staged}]`);
+        }
+
+        await vscode.commands.executeCommand('hg.unstage', newfile);
+        const working = repo.workingGroup.resourceStates.map(r => path.basename(r.resourceUri.fsPath));
+        if (!working.includes('newfile.py')) {
+            throw new Error(`newfile.py not back in Changes after unstage: [${working}]`);
+        }
+        // restore untracked state for the commit-all test below
+        execFileSync('hg', ['forget', 'newfile.py'], { cwd: root, env: HG_TEST_ENV });
     });
 
     it('commits all tracked changes via hg.commit, leaving untracked files out', async function () {

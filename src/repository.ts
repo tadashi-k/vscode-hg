@@ -10,8 +10,14 @@ export class HgRepository implements vscode.Disposable {
     readonly repo: vscode.SourceControl;
 
     /** fired after every successful `hg status` refresh */
+    readonly stagedGroup: vscode.SourceControlResourceGroup;
     readonly workingGroup: vscode.SourceControlResourceGroup;
     readonly untrackedGroup: vscode.SourceControlResourceGroup;
+
+    /** git-like staged list: repo-relative paths with forward slashes.
+     * Mercurial has no index, so this is purely the extension's own state
+     * (in memory only; it is re-intersected with `hg status` on refresh). */
+    private readonly stagedRel = new Set<string>();
 
     private branchItem: vscode.StatusBarItem;
     private disposables: vscode.Disposable[] = [];
@@ -42,8 +48,14 @@ export class HgRepository implements vscode.Disposable {
         this.branchItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
         this.disposables.push(this.branchItem);
 
+        // created first so the SCM view renders the groups in git's order:
+        // Staged Changes, Changes, Untracked Files; empty groups are hidden
+        this.stagedGroup = this.repo.createResourceGroup('staged', 'Staged Changes');
         this.workingGroup = this.repo.createResourceGroup('working', 'Changes');
         this.untrackedGroup = this.repo.createResourceGroup('untracked', 'Untracked Files');
+        for (const g of [this.stagedGroup, this.workingGroup, this.untrackedGroup]) {
+            g.hideWhenEmpty = true;
+        }
 
         this.repo.inputBox.placeholder = 'Commit message (Mercurial)';
 
@@ -91,10 +103,19 @@ export class HgRepository implements vscode.Disposable {
                 arguments: [this]
             }];
 
-            this.workingGroup.resourceStates = statuses
+            // files staged here but no longer differing from the parent
+            // (reverted, committed elsewhere, ...) are pruned silently
+            for (const rel of [...this.stagedRel]) {
+                if (!statuses.some(s => s.path === rel)) { this.stagedRel.delete(rel); }
+            }
+            const staged = statuses.filter(s => this.stagedRel.has(s.path));
+            const unstaged = statuses.filter(s => !this.stagedRel.has(s.path));
+
+            this.stagedGroup.resourceStates = staged.map(s => this.toResourceState(s));
+            this.workingGroup.resourceStates = unstaged
                 .filter(s => s.code !== '?')
                 .map(s => this.toResourceState(s));
-            this.untrackedGroup.resourceStates = statuses
+            this.untrackedGroup.resourceStates = unstaged
                 .filter(s => s.code === '?')
                 .map(s => this.toResourceState(s));
             this.repo.count = statuses.length;
@@ -143,8 +164,22 @@ export class HgRepository implements vscode.Disposable {
             return;
         }
         const args = ['commit', '-m', message, '--quiet'];
+        let targets: string[] | undefined;
         if (files && files.length > 0) {
-            args.push(...files.map(u => u.fsPath));
+            targets = files.map(u => u.fsPath);
+        } else if (this.stagedRel.size > 0) {
+            // git-like staged-only commit: pass the staged paths to hg.
+            // Intersect with the current status first so stale entries
+            // cannot abort hg with "file not tracked".
+            const statusOut = await runHg(this.hgPath, this.root, ['status', '-mardu']);
+            const present = new Set(parseStatus(statusOut).map(s => s.path));
+            for (const rel of [...this.stagedRel]) {
+                if (!present.has(rel)) { this.stagedRel.delete(rel); }
+            }
+            targets = [...this.stagedRel].map(rel => this.abs(rel));
+        }
+        if (targets && targets.length > 0) {
+            args.push('--', ...targets);
         }
         try {
             await runHg(this.hgPath, this.root, args, { stdin: message });
@@ -163,6 +198,36 @@ export class HgRepository implements vscode.Disposable {
         } catch (err) {
             showHgError(err);
         }
+    }
+
+    /** repo-relative path in hg's forward-slash format */
+    private relPath(uri: vscode.Uri): string {
+        return path.relative(this.root, uri.fsPath).replace(/\\/g, '/');
+    }
+
+    /** git-like staging: remember the files for the next commit; untracked
+     * ones are hg add'ed so a path-limited commit can include them */
+    async stage(files: vscode.Uri[]): Promise<void> {
+        if (files.length === 0) { return; }
+        const rels = files.map(u => this.relPath(u));
+        try {
+            const statusOut = await runHg(this.hgPath, this.root, ['status', '-u', '--', ...rels]);
+            const unknown = parseStatus(statusOut).map(s => s.path);
+            if (unknown.length > 0) {
+                await runHg(this.hgPath, this.root, ['add', '--', ...unknown]);
+            }
+            for (const rel of rels) { this.stagedRel.add(rel); }
+            await this.refresh();
+        } catch (err) {
+            showHgError(err);
+        }
+    }
+
+    /** git-like unstaging: drop the files from the staged list. A file that
+     * was hg add'ed only for staging stays tracked and moves back to Changes. */
+    async unstage(files: vscode.Uri[]): Promise<void> {
+        for (const u of files) { this.stagedRel.delete(this.relPath(u)); }
+        await this.refresh();
     }
 
     async revert(files: vscode.Uri[]): Promise<void> {

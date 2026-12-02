@@ -309,6 +309,40 @@ export class HgExtension implements vscode.Disposable {
             this.fireChange();
         });
 
+        cmd('hg.stage', async (...args) => {
+            const repo = this.getRepo(args[0]);
+            const files = collectUris(args);
+            if (!repo || files.length === 0) { return; }
+            await repo.stage(files);
+            this.fireChange();
+        });
+
+        cmd('hg.unstage', async (...args) => {
+            const repo = this.getRepo(args[0]);
+            const files = collectUris(args);
+            if (!repo || files.length === 0) { return; }
+            await repo.unstage(files);
+            this.fireChange();
+        });
+
+        // group-level menus pass the resource group; collectUris expands its
+        // resourceStates, so these share the per-file implementations
+        cmd('hg.stageAll', async (...args) => {
+            const repo = this.getRepo(args[0]);
+            const files = collectUris(args);
+            if (!repo || files.length === 0) { return; }
+            await repo.stage(files);
+            this.fireChange();
+        });
+
+        cmd('hg.unstageAll', async (...args) => {
+            const repo = this.getRepo(args[0]);
+            const files = collectUris(args);
+            if (!repo || files.length === 0) { return; }
+            await repo.unstage(files);
+            this.fireChange();
+        });
+
         cmd('hg.revert', async (...args) => {
             const repo = this.getRepo(args[0]);
             const files = collectUris(args);
@@ -422,6 +456,9 @@ function collectUris(args: unknown[]): vscode.Uri[] {
         } else if (arg && typeof arg === 'object' && 'resourceUri' in (arg as any)) {
             const u = (arg as { resourceUri: vscode.Uri }).resourceUri;
             if (u instanceof vscode.Uri) { out.push(u); }
+        } else if (arg && typeof arg === 'object' && 'resourceStates' in (arg as any)) {
+            // scm/resourceGroup/context passes the resource group
+            out.push(...collectUris((arg as { resourceStates: unknown[] }).resourceStates));
         } else if (Array.isArray(arg)) {
             out.push(...collectUris(arg));
         }
