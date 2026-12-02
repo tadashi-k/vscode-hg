@@ -3,7 +3,7 @@
   "displayName": "Mercurial(Hg) integration",
   "description": "Mercurial source control integration for VS Code",
   "version": "0.1.1",
-  "publisher": "tadashi",
+  "publisher": "Tadashi",
   "license": "MIT",
   "repository": {
     "type": "git",
