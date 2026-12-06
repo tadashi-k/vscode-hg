@@ -61,3 +61,13 @@ instructions.
 | `hg.enabled` | `true` | Enable/disable the integration |
 | `hg.path` | `"hg"` | Path to the hg executable |
 | `hg.autoRefresh` | `true` | Refresh status automatically on file changes |
+
+## Attribution
+
+The extension icon is the Mercurial logo, downloaded from
+[SVG Repo](https://www.svgrepo.com/svg/373835/mercurial)
+(file_type_mercurial, free-to-use per SVG Repo's licensing terms).
+
+## License
+
+[MIT](LICENSE)
