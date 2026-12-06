@@ -357,6 +357,14 @@ export class HgExtension implements vscode.Disposable {
             }
         });
 
+        cmd('hg.forget', async (...args) => {
+            const repo = this.getRepo(args[0]);
+            const files = collectUris(args);
+            if (!repo || files.length === 0) { return; }
+            await repo.forget(files);
+            this.fireChange();
+        });
+
         cmd('hg.clean', async (...args) => {
             const repo = this.getRepo(args[0]);
             if (!repo) { return; }

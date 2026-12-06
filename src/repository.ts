@@ -140,6 +140,10 @@ export class HgRepository implements vscode.Disposable {
 
         return {
             resourceUri: fileUri,
+            // matched by `scmResourceState` in scm/resourceState/context
+            // when-clauses (e.g. added files offer "Forget" instead of
+            // "Revert Changes"); always set so `!=` comparisons work
+            contextValue: s.code === 'A' ? 'hg.added' : 'hg.tracked',
             command: s.code !== '?' && s.code !== 'R'
                 ? { command: 'hg.showDiff', title: 'Show Diff', arguments: [this, fileUri] }
                 : undefined,
@@ -234,6 +238,18 @@ export class HgRepository implements vscode.Disposable {
         const rels = files.map(u => path.relative(this.root, u.fsPath));
         try {
             await runHg(this.hgPath, this.root, ['revert', '--no-backup', '--', ...rels]);
+            await this.refresh();
+        } catch (err) {
+            showHgError(err);
+        }
+    }
+
+    /** hg forget: untrack added files (content stays on disk) */
+    async forget(files: vscode.Uri[]): Promise<void> {
+        const rels = files.map(u => path.relative(this.root, u.fsPath));
+        for (const u of files) { this.stagedRel.delete(this.relPath(u)); }
+        try {
+            await runHg(this.hgPath, this.root, ['forget', '--', ...rels]);
             await this.refresh();
         } catch (err) {
             showHgError(err);
