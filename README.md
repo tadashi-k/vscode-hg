@@ -43,6 +43,10 @@ similar to the built-in Git extension.
 See [development.md](development.md) for build, test and packaging
 instructions.
 
+## Screenshot
+
+![vscode-hg in action](images/screenshot.png)
+
 ## Requirements
 
 - Mercurial (`hg`) on your PATH, or set `hg.path` in settings
