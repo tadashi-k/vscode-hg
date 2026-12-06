@@ -97,9 +97,16 @@ export class HgExtension implements vscode.Disposable {
         this.graphTree.view = this.graphTreeView;
         context.subscriptions.push(this.graphTree, this.graphTreeView);
 
+        // wiring for repositories detected later (workspace folder added)
+        const wireRepo = (repo: HgRepository): void => {
+            // graph reload on external commit/update (dirstate parent change)
+            repo.onChangeParents = () => { void this.graphTree?.refresh(); };
+        };
+
         for (const folder of folders) {
             const repo = await HgRepository.detect(hgPath, folder, autoRefresh, statusIcons);
             if (repo) {
+                wireRepo(repo);
                 this._repositories.push(repo);
                 context.subscriptions.push(repo);
                 void repo.refresh();
@@ -121,6 +128,7 @@ export class HgExtension implements vscode.Disposable {
                 for (const a of e.added) {
                     void HgRepository.detect(hgPath, a, autoRefresh, statusIcons).then(repo => {
                         if (repo) {
+                            wireRepo(repo);
                             this._repositories.push(repo);
                             context.subscriptions.push(repo);
                             void repo.refresh();
@@ -131,10 +139,32 @@ export class HgExtension implements vscode.Disposable {
             })
         );
 
+        // git-like auto-refresh fallbacks on top of the fs watcher:
+        // editor saves and window focus regain (changes made outside
+        // VS Code show up when the window regains focus)
+        if (autoRefresh) {
+            context.subscriptions.push(
+                vscode.workspace.onDidSaveTextDocument(doc => {
+                    this.repoForUri(doc.uri)?.scheduleRefresh();
+                }),
+                vscode.window.onDidChangeWindowState(state => {
+                    if (state.focused) {
+                        for (const r of this._repositories) { r.scheduleRefresh(); }
+                    }
+                })
+            );
+        }
+
         void this.graphTree.refresh();
         this.updateContext();
 
         this.registerCommands(context);
+    }
+
+    /** the repository containing the given file, if any */
+    private repoForUri(uri: vscode.Uri): HgRepository | undefined {
+        const p = uri.fsPath;
+        return this._repositories.find(r => p === r.root || p.startsWith(r.root + path.sep));
     }
 
     private updateContext(): void {

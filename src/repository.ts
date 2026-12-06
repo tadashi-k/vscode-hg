@@ -9,7 +9,10 @@ export class HgRepository implements vscode.Disposable {
     readonly root: string;
     readonly repo: vscode.SourceControl;
 
-    /** fired after every successful `hg status` refresh */
+    /** fired when the working-directory parent revision changes (external
+     * commit, update, merge, pull), so views like Graph can reload */
+    onChangeParents?: () => void;
+
     readonly stagedGroup: vscode.SourceControlResourceGroup;
     readonly workingGroup: vscode.SourceControlResourceGroup;
     readonly untrackedGroup: vscode.SourceControlResourceGroup;
@@ -23,6 +26,11 @@ export class HgRepository implements vscode.Disposable {
     private disposables: vscode.Disposable[] = [];
     private watcher?: vscode.FileSystemWatcher;
     private timer?: NodeJS.Timeout;
+    /** refresh() coalescing: re-run once when events arrive mid-refresh */
+    private refreshing = false;
+    private refreshPending = false;
+    /** last seen .hg/dirstate p1+p2 nodeids (hex), for onChangeParents */
+    private lastParents?: string;
 
 
     constructor(
@@ -60,7 +68,13 @@ export class HgRepository implements vscode.Disposable {
         this.repo.inputBox.placeholder = 'Commit message (Mercurial)';
 
         if (this.autoRefresh) {
-            const pattern = new vscode.RelativePattern(rootUri, '{.hg/store/**,*.py,*.js,*.ts,*.md,*.txt,*.json,*.rs,*.c,*.cpp,*.h,*.java,*.go,*.cs,*.html,*.css}');
+            // root-wide native watching, like the Git extension: matches every
+            // depth and file type (VS Code applies files.watcherExclude) and
+            // also covers .hg/dirstate, which external hg commands (add,
+            // remove, update, commit, ...) rewrite. A previous version watched
+            // a hardcoded `{.hg/store/**,*.py,...}` glob, which only matched
+            // top-level files of listed types and never fired in practice.
+            const pattern = new vscode.RelativePattern(rootUri, '**');
             this.watcher = vscode.workspace.createFileSystemWatcher(pattern);
             this.disposables.push(this.watcher);
             const onChange = () => this.scheduleRefresh();
@@ -80,6 +94,10 @@ export class HgRepository implements vscode.Disposable {
     }
 
     async refresh(): Promise<void> {
+        // events arriving mid-refresh just mark it stale; the finally block
+        // re-runs it once, so bursts (big pull/commit) collapse to one rerun
+        if (this.refreshing) { this.refreshPending = true; return; }
+        this.refreshing = true;
         try {
             const [branch, statusOut] = await Promise.all([
                 runHg(this.hgPath, this.root, ['branch']),
@@ -119,8 +137,28 @@ export class HgRepository implements vscode.Disposable {
                 .filter(s => s.code === '?')
                 .map(s => this.toResourceState(s));
             this.repo.count = statuses.length;
+
+            // fire when the working-directory parent changes (external
+            // commit, update, merge, ...) so views like Graph can reload;
+            // read from .hg/dirstate (first 40 bytes are the p1+p2 nodeids)
+            // rather than spawning another hg command on every refresh
+            try {
+                const dirstate = await fs.promises.readFile(
+                    path.join(this.root, '.hg', 'dirstate'));
+                const parents = dirstate.subarray(0, 40).toString('hex');
+                if (this.lastParents !== undefined && parents !== this.lastParents) {
+                    this.onChangeParents?.();
+                }
+                this.lastParents = parents;
+            } catch { /* dirstate unreadable: skip parent-change events */ }
         } catch (err) {
             showHgError(err);
+        } finally {
+            this.refreshing = false;
+            if (this.refreshPending) {
+                this.refreshPending = false;
+                this.scheduleRefresh();
+            }
         }
     }
 
@@ -158,6 +196,9 @@ export class HgRepository implements vscode.Disposable {
     }
 
     scheduleRefresh(): void {
+        // events during an in-flight refresh only mark it stale (handled in
+        // refresh's finally block); otherwise debounce bursts to one run
+        if (this.refreshing) { this.refreshPending = true; return; }
         if (this.timer) { clearTimeout(this.timer); }
         this.timer = setTimeout(() => { void this.refresh(); }, 500);
     }

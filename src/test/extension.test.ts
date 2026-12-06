@@ -18,6 +18,18 @@ function sleep(ms: number): Promise<void> {
     return new Promise(resolve => setTimeout(resolve, ms));
 }
 
+/** poll until the condition holds; throws after `ms` so timing failures
+ * surface as test errors instead of silent hangs */
+async function waitFor(cond: () => boolean, ms = 10000): Promise<void> {
+    const start = Date.now();
+    while (!cond()) {
+        if (Date.now() - start > ms) {
+            throw new Error(`condition not met within ${ms}ms`);
+        }
+        await sleep(250);
+    }
+}
+
 function changeNames(): string[] {
     return api.repositories()
         .flatMap(r => [...r.workingGroup.resourceStates, ...r.untrackedGroup.resourceStates])
@@ -87,6 +99,35 @@ describe('vscode-hg extension', () => {
         }
         if (!names.includes('newfile.py')) {
             throw new Error(`newfile.py not in changes, got: ${names.join(', ')}`);
+        }
+    });
+
+    it('auto-refreshes on external changes (subfolder file, CLI add)', async function () {
+        this.timeout(30000);
+        const sub = path.join(root, 'sub');
+        fs.mkdirSync(sub, { recursive: true });
+        try {
+            // file in a SUBFOLDER: the old root-level glob never matched this
+            fs.writeFileSync(path.join(sub, 'nested.txt'), 'nested\n', 'utf8');
+            await waitFor(() => changeNames().includes('nested.txt'));
+
+            // external `hg add` only rewrites .hg/dirstate (not the store):
+            // the old watcher missed it; now it must move into Changes (A)
+            execFileSync('hg', ['add', 'sub/nested.txt'], { cwd: root, env: HG_TEST_ENV });
+            const repo = api.repositories()[0];
+            const working = () => [...repo.workingGroup.resourceStates];
+            await waitFor(() => working().some(r => path.basename(r.resourceUri.fsPath) === 'nested.txt'));
+            if (repo.untrackedGroup.resourceStates.some(r => path.basename(r.resourceUri.fsPath) === 'nested.txt')) {
+                throw new Error('nested.txt still untracked after external hg add');
+            }
+            // added files carry the contextValue that drives the Forget menu
+            const added = working().find(r => path.basename(r.resourceUri.fsPath) === 'nested.txt');
+            if (added?.contextValue !== 'hg.added') {
+                throw new Error(`added file contextValue is ${String(added?.contextValue)}, expected 'hg.added'`);
+            }
+        } finally {
+            try { execFileSync('hg', ['forget', 'sub/nested.txt'], { cwd: root, env: HG_TEST_ENV, stdio: 'ignore' }); } catch { /* ok */ }
+            try { fs.rmSync(sub, { recursive: true, force: true }); } catch { /* ok */ }
         }
     });
 
