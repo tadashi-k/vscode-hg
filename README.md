@@ -3,6 +3,13 @@
 Mercurial source control integration for VS Code, providing an experience
 similar to the built-in Git extension.
 
+## Screenshot
+
+![vscode-hg in action](images/screenshot.png)
+- Staged Changes, Changes, Untracked Files
+- Graph view
+- Annotate and hover
+
 ## Features
 
 - Source Control view with **Staged Changes**, **Changes** and **Untracked
@@ -42,10 +49,6 @@ similar to the built-in Git extension.
 
 See [development.md](development.md) for build, test and packaging
 instructions.
-
-## Screenshot
-
-![vscode-hg in action](images/screenshot.png)
 
 ## Requirements
 
