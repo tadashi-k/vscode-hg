@@ -2,7 +2,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { hgFileUri } from './decorations';
 import {
-    escapeHtml, fetchChangesetFiles, fetchGraph, GraphRow, rowIconUri
+    escapeHtml, fetchChangesetFiles, fetchGraph, graphLanes, GraphRow, rowIconUri
 } from './graph';
 
 /** True for art rows that are pure lane connectors (| : . space) */
@@ -65,6 +65,8 @@ export class HgGraphTree implements vscode.TreeDataProvider<vscode.TreeItem>, vs
     view?: vscode.TreeView<vscode.TreeItem>;
 
     private rowsCache: GraphRow[] = [];
+    /** lane count of the current graph - shared by every row icon */
+    private lanes = 1;
 
     private readonly onDidChangeEmitter =
         new vscode.EventEmitter<vscode.TreeItem | undefined | null | void>();
@@ -85,6 +87,11 @@ export class HgGraphTree implements vscode.TreeDataProvider<vscode.TreeItem>, vs
     /** Current graph rows (extension API / tests) */
     rows(): GraphRow[] {
         return this.rowsCache;
+    }
+
+    /** Lane count the row icons compress to (tests / debugging) */
+    iconLanes(): number {
+        return this.lanes;
     }
 
     /** Files changed by a changeset (extension API / tests) */
@@ -122,6 +129,7 @@ export class HgGraphTree implements vscode.TreeDataProvider<vscode.TreeItem>, vs
         } catch {
             this.rowsCache = [];
         }
+        this.lanes = graphLanes(this.rowsCache);
         this.onDidChangeEmitter.fire();
     }
 
@@ -155,6 +163,7 @@ export class HgGraphTree implements vscode.TreeDataProvider<vscode.TreeItem>, vs
                 } catch {
                     this.rowsCache = [];
                 }
+                this.lanes = graphLanes(this.rowsCache);
             }
             return this.buildCommitRows(root);
         }
@@ -172,7 +181,7 @@ export class HgGraphTree implements vscode.TreeDataProvider<vscode.TreeItem>, vs
             } else if (!isConnectorOnly(row.art)) {
                 // fork/merge edge rows: blank row carrying only the curve
                 const edge = new vscode.TreeItem('', vscode.TreeItemCollapsibleState.None);
-                edge.iconPath = rowIconUri(row.art, false);
+                edge.iconPath = rowIconUri(row.art, false, this.lanes);
                 edge.contextValue = 'hg.edge';
                 items.push(edge);
             }
@@ -195,7 +204,7 @@ export class HgGraphTree implements vscode.TreeDataProvider<vscode.TreeItem>, vs
             branch: n.branch
         });
         item.description = n.user; // grey author text right of the title, like Git
-        item.iconPath = rowIconUri(row.art, true);
+        item.iconPath = rowIconUri(row.art, true, this.lanes);
         item.contextValue = 'hg.commit';
 
         // native workbench hover (overflows the SCM panel into the editor)

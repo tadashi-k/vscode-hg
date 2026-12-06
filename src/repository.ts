@@ -203,6 +203,24 @@ export class HgRepository implements vscode.Disposable {
         this.timer = setTimeout(() => { void this.refresh(); }, 500);
     }
 
+    /** Refresh that resolves only once the resource groups are up to date.
+     * refresh() on its own can be a silent no-op - it just marks
+     * refreshPending and returns when a watcher-triggered refresh is
+     * already running, leaving the actual group update detached behind
+     * scheduleRefresh's 500 ms debounce. Commands that mutate the repo
+     * (stage/unstage/commit/...) must not return before the SCM groups
+     * reflect them, so they wait the queue out and then refresh fully. */
+    private async refreshAndWait(): Promise<void> {
+        // force a rerun of any in-flight refresh, then wait it out
+        for (let i = 0; (this.refreshing || this.refreshPending) && i < 200; i++) {
+            this.refreshPending = true;
+            await new Promise(r => setTimeout(r, 25));
+        }
+        // the rerun may have armed the debounce timer: fire it now
+        if (this.timer) { clearTimeout(this.timer); this.timer = undefined; }
+        await this.refresh();
+    }
+
     async commit(message: string, files?: vscode.Uri[]): Promise<void> {
         if (!message.trim()) {
             vscode.window.showWarningMessage('Mercurial: commit message is empty');
@@ -228,7 +246,7 @@ export class HgRepository implements vscode.Disposable {
         }
         try {
             await runHg(this.hgPath, this.root, args, { stdin: message });
-            await this.refresh();
+            await this.refreshAndWait();
             this.repo.inputBox.value = '';
         } catch (err) {
             showHgError(err);
@@ -239,7 +257,7 @@ export class HgRepository implements vscode.Disposable {
         const rels = files.map(u => path.relative(this.root, u.fsPath));
         try {
             await runHg(this.hgPath, this.root, ['add', '--', ...rels]);
-            await this.refresh();
+            await this.refreshAndWait();
         } catch (err) {
             showHgError(err);
         }
@@ -262,7 +280,7 @@ export class HgRepository implements vscode.Disposable {
                 await runHg(this.hgPath, this.root, ['add', '--', ...unknown]);
             }
             for (const rel of rels) { this.stagedRel.add(rel); }
-            await this.refresh();
+            await this.refreshAndWait();
         } catch (err) {
             showHgError(err);
         }
@@ -272,14 +290,14 @@ export class HgRepository implements vscode.Disposable {
      * was hg add'ed only for staging stays tracked and moves back to Changes. */
     async unstage(files: vscode.Uri[]): Promise<void> {
         for (const u of files) { this.stagedRel.delete(this.relPath(u)); }
-        await this.refresh();
+        await this.refreshAndWait();
     }
 
     async revert(files: vscode.Uri[]): Promise<void> {
         const rels = files.map(u => path.relative(this.root, u.fsPath));
         try {
             await runHg(this.hgPath, this.root, ['revert', '--no-backup', '--', ...rels]);
-            await this.refresh();
+            await this.refreshAndWait();
         } catch (err) {
             showHgError(err);
         }
@@ -291,7 +309,7 @@ export class HgRepository implements vscode.Disposable {
         for (const u of files) { this.stagedRel.delete(this.relPath(u)); }
         try {
             await runHg(this.hgPath, this.root, ['forget', '--', ...rels]);
-            await this.refresh();
+            await this.refreshAndWait();
         } catch (err) {
             showHgError(err);
         }
@@ -300,7 +318,7 @@ export class HgRepository implements vscode.Disposable {
     async clean(): Promise<void> {
         try {
             await runHg(this.hgPath, this.root, ['purge']);
-            await this.refresh();
+            await this.refreshAndWait();
         } catch {
             // fall back: purge extension may not be enabled
             showHgError(new Error('hg purge failed. Is the "purge" extension enabled? Run: hg config extensions.purge='));

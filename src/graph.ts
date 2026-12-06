@@ -98,29 +98,59 @@ export function colorAt(col: number): string {
     return PALETTE[((col % PALETTE.length) + PALETTE.length) % PALETTE.length];
 }
 
+/** Most lanes drawn in one row icon (icons stay legible beyond this) */
+export const MAX_ICON_LANES = 8;
+
+/**
+ * Number of lanes the whole graph spans: hg puts lanes at even character
+ * columns (0, 2, 4 …), so `ceil(longest art line / 2)` lanes cover it.
+ */
+export function graphLanes(rows: GraphRow[]): number {
+    let cols = 1;
+    for (const row of rows) {
+        const len = row.art.trimEnd().length;
+        if (len > cols) { cols = len; }
+    }
+    return Math.max(1, Math.min(Math.ceil(cols / 2), MAX_ICON_LANES));
+}
+
 /**
  * Render one row of `hg log -G` art as SVG elements, styled like the
  * built-in Git graph: lanes run continuously and branch/merge edges are
- * smooth S-curves. Geometry: char at index i occupies column i;
- * x-center = (i + 0.5) * COL_W. The art is drawn inside a row of height
- * `height` shifted down by `yOffset` (icons center it in a square box).
+ * smooth S-curves.
+ *
+ * hg's graph geometry: lane k occupies character column 2k, and the edge
+ * chars `/` and `\` sit on the odd column BETWEEN two lanes - a `\` at
+ * column i connects the lane at column i-1 (top) to the lane at column
+ * i+1 (bottom), `/` the other way round. We map character column i to
+ * x = (i + 1) * laneW / 2, so lane k is centered at (k + 0.5) * laneW.
+ * `laneW` is the on-screen width of one lane; all rows of a graph must
+ * pass the same value so the lanes line up. The art is drawn inside a row
+ * of height `height` shifted down by `yOffset` (icons center it in a
+ * square box).
  */
 export function artSvgElements(
     art: string,
     isCommit: boolean,
     height: number,
     yOffset: number,
-    colW = 11
+    laneW = 11
 ): string {
     const parts: string[] = [];
-    const x = (i: number): number => (i + 0.5) * colW;
-    const W = '2';
-    const NODE_R = 5;
+    const x = (i: number): number => ((i + 1) * laneW) / 2;
+    // dots and strokes shrink with the lane width so multi-lane graphs
+    // still fit the icon
+    const W = Math.max(1.2, Math.min(2, laneW * 0.2));
+    const NODE_R = Math.max(2.2, Math.min(5, laneW * 0.45));
 
     for (let i = 0; i < art.length; i++) {
         const c = art[i];
         if (c === ' ') { continue; }
-        const color = colorAt(i);
+        // lanes are the even columns (lane k = column 2k); edge chars sit
+        // on the odd column and adopt the color of the lane they merge into
+        const isEdge = c === '/' || c === '_' || c.charCodeAt(0) === 92;
+        const lane = isEdge ? (i + 1) / 2 : i / 2;
+        const color = colorAt(lane);
         const xi = x(i);
         switch (c) {
             case '|':
@@ -130,27 +160,31 @@ export function artSvgElements(
                 parts.push(`<line x1="${xi}" y1="${yOffset}" x2="${xi}" y2="${yOffset + height}" stroke="${color}" stroke-width="${W}"/>`);
                 break;
             case '\\': {
-                // edge moves from column i-1 (top) to column i (bottom),
-                // drawn as a smooth S-curve like Git
+                // edge chars sit BETWEEN lanes: `\` at column i runs from
+                // the lane at column i-1 (top) to the lane at column i+1
+                // (bottom), drawn as a smooth S-curve like Git
                 const x1 = x(i - 1);
-                parts.push(`<path d="M ${x1} ${yOffset} Q ${(x1 + xi) / 2} ${yOffset + height / 2} ${xi} ${yOffset + height}" stroke="${color}" stroke-width="${W}" fill="none"/>`);
+                const x2 = x(i + 1);
+                parts.push(`<path d="M ${x1} ${yOffset} Q ${(x1 + x2) / 2} ${yOffset + height / 2} ${x2} ${yOffset + height}" stroke="${color}" stroke-width="${W}" fill="none"/>`);
                 break;
             }
             case '/': {
-                // edge moves from column i (top) to column i-1 (bottom)
+                // `/` at column i runs from the lane at column i+1 (top)
+                // to the lane at column i-1 (bottom)
+                const x1 = x(i + 1);
                 const x2 = x(i - 1);
-                parts.push(`<path d="M ${xi} ${yOffset} Q ${(xi + x2) / 2} ${yOffset + height / 2} ${x2} ${yOffset + height}" stroke="${color}" stroke-width="${W}" fill="none"/>`);
+                parts.push(`<path d="M ${x1} ${yOffset} Q ${(x1 + x2) / 2} ${yOffset + height / 2} ${x2} ${yOffset + height}" stroke="${color}" stroke-width="${W}" fill="none"/>`);
                 break;
             }
             case '_':
-                parts.push(`<line x1="${xi}" y1="${yOffset + height / 2}" x2="${xi + colW}" y2="${yOffset + height / 2}" stroke="${color}" stroke-width="${W}"/>`);
+                parts.push(`<line x1="${xi}" y1="${yOffset + height / 2}" x2="${x(i + 1)}" y2="${yOffset + height / 2}" stroke="${color}" stroke-width="${W}"/>`);
                 break;
             case 'o':
             case '@':
             case 'x': {
                 // '@' marks the working-copy parent (the newest revision);
                 // draw it as a hollow ring like Git draws the HEAD commit
-                const r = c === '@' ? 6 : NODE_R;
+                const r = c === '@' ? NODE_R + 1 : NODE_R;
                 const cy = yOffset + height / 2;
                 if (isCommit) {
                     parts.push(`<line x1="${xi}" y1="${yOffset}" x2="${xi}" y2="${cy - r}" stroke="${color}" stroke-width="${W}"/>`);
@@ -173,12 +207,16 @@ export function artSvgElements(
 /**
  * Icon for a tree row: a square 22x22 viewBox so it fills the tree's
  * 16x16 icon box and the node dot renders as a proper circle (like Git).
- * The art is clipped to the leftmost 2 lanes; all rows share the same
- * viewBox so nodes stay aligned across rows.
+ * `lanes` is the lane count of the WHOLE graph (see graphLanes()): all
+ * rows share it, so every lane compresses to laneW = 22/lanes and the
+ * lanes stay aligned across rows - a two-lane graph renders both
+ * vertical lines, a branch commit `| o` shows its dot on lane 1, etc.
  */
-export function rowIconUri(art: string, isCommit: boolean): vscode.Uri {
+export function rowIconUri(art: string, isCommit: boolean, lanes = 1): vscode.Uri {
+    const clamped = Math.max(1, Math.min(lanes, MAX_ICON_LANES));
+    const laneW = 22 / clamped;
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 22 22">'
-        + artSvgElements(art.slice(0, 2), isCommit, 22, 0)
+        + artSvgElements(art, isCommit, 22, 0, laneW)
         + '</svg>';
     return vscode.Uri.parse('data:image/svg+xml;base64,' + Buffer.from(svg, 'utf8').toString('base64'));
 }

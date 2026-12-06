@@ -5,6 +5,7 @@ import * as vscode from 'vscode';
 import { alignBlames, parseAnnotate, parseAnnotateNodes, splitLogBlocks } from '../annotate';
 import { toHgUri } from '../contentProvider';
 import type { HgExtensionApi } from '../extension';
+import { artSvgElements } from '../graph';
 
 const HG_TEST_ENV = process.env.HGRCPATH
     ? { ...process.env, HGRCPATH: process.env.HGRCPATH }
@@ -244,6 +245,24 @@ describe('vscode-hg extension', () => {
         }
         if (!first.hasIcon) {
             throw new Error('commit tree item has no graph art icon (iconPath missing)');
+        }
+        // the whole graph (incl. the merged feature branch) needs more
+        // than one lane: row icons must compress ALL lanes into the icon,
+        // not clip to the leftmost one
+        if (graph.iconLanes() < 2) {
+            throw new Error(`expected >= 2 lanes for a branched repo, got ${graph.iconLanes()}`);
+        }
+        for (const row of graph.rows()) {
+            // every char column hg printed must be drawn inside the 22px icon
+            if (row.art.length > 2 && row.art[2] !== ' ') {
+                const laneW = 22 / graph.iconLanes();
+                const expectedX = ((2 + 1) * laneW) / 2;
+                const svg = artSvgElements(row.art, !!row.node, 22, 0, laneW);
+                const xs = [...svg.matchAll(/(?:x|x1|cx)="(-?[\d.]+)"/g)].map(m => parseFloat(m[1]));
+                if (!xs.some(v => Math.abs(v - expectedX) < 0.11)) {
+                    throw new Error(`lane-1 art not drawn in icon for art ${JSON.stringify(row.art)}`);
+                }
+            }
         }
         // expanding a commit lazily lists its changed files as children
         const files = await graph.changedFiles(first.node);
