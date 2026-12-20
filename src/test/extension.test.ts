@@ -359,6 +359,42 @@ describe('vscode-hg extension', () => {
         }
     });
 
+    it('keeps parent: lines inside their block (merge commits)', () => {
+        // `hg log -v` prints "parent: <rev>:<hex>" lines right after the
+        // changeset header of merge commits; those must NOT start a new
+        // block (the symptom was hover popups showing only "changeset:")
+        const output = [
+            'changeset:   289:bfb8c4ac737d',
+            'parent:      286:a7dd1bf66bcc',
+            'user:        Tadashi <x@example.com>',
+            'date:        Sat Mar 14 19:37:20 2026 +0100',
+            'files:       src/foo.ts',
+            'description:',
+            'merge something',
+            '',
+            'changeset:   176:c40b3faef3a6',
+            'user:        bot <bot@example.com>',
+            'date:        Sat Feb 28 20:31:57 2026 +0000',
+            'files:       src/bar.ts',
+            'description:',
+            'other commit',
+            ''
+        ].join('\n');
+        const blocks = splitLogBlocks(output);
+        if (blocks.size !== 2) {
+            throw new Error(`expected 2 blocks, got ${blocks.size}`);
+        }
+        if (blocks.has('a7dd1bf66bcc')) {
+            throw new Error('parent line wrongly split off as its own block');
+        }
+        const merge = blocks.get('bfb8c4ac737d') ?? '';
+        for (const expected of ['parent:', 'user:', 'date:', 'files:', 'merge something']) {
+            if (!merge.includes(expected)) {
+                throw new Error(`merge block lost "${expected}": ${JSON.stringify(merge)}`);
+            }
+        }
+    });
+
     it('parses hg annotate -c -q output into per-line nodes', () => {
         const out = [
             '3f5a0d1c2b3e: first',

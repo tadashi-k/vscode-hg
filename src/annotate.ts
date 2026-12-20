@@ -228,18 +228,28 @@ export function splitLogBlocks(output: string): Map<string, string> {
     const blocks = new Map<string, string>();
     let node = '';
     let lines: string[] = [];
+    // label (e.g. "changeset", "親") of the header line that started the
+    // current block; learned from the first block of the output
+    let headerLabel = '';
     const flush = () => {
         if (node) { blocks.set(node, lines.join('\n')); }
     };
     for (const line of output.split('\n')) {
-        // block boundaries are the "<label>: <rev>:<hex>" header lines.
-        // The label is hg's localized "changeset" (e.g. "チェンジセット" on
-        // Japanese systems), so match any text before the ASCII colon
+        // candidate block boundaries are the "<label>: <rev>:<hex>" header
+        // lines. The label is hg's localized "changeset" (e.g. "チェンジセット"
+        // on Japanese systems), so match any text before the ASCII colon
         // instead of the literal English word.
-        const m = line.match(/^[^:\n]{0,40}:\s*\d+:([0-9a-f]{12,40})\s*$/);
-        if (m) {
+        const m = line.match(/^([^:\n]{0,40}):\s*\d+:([0-9a-f]{12,40})\s*$/);
+        if (m && (headerLabel === '' || m[1] === headerLabel)) {
+            // Only the block-leading "changeset:" line (same label as the
+            // very first header of the output) starts a new revision. The
+            // "parent: <rev>:<hex>" line hg -v prints inside merge blocks
+            // also matches the pattern above but has a different label, so
+            // it correctly stays inside the current block instead of
+            // truncating it to the single "changeset:" line.
             flush();
-            node = m[1];
+            node = m[2];
+            headerLabel = m[1];
             lines = [line];
         } else if (node) {
             lines.push(line);
