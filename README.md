@@ -68,6 +68,7 @@ instructions.
 | `hg.enabled` | `true` | Enable/disable the integration |
 | `hg.path` | `"hg"` | Path to the hg executable |
 | `hg.autoRefresh` | `true` | Refresh status automatically on file changes |
+| `hg.countBadge` | `"all"` | Source Control count badge: `"all"` (all changes including untracked), `"tracked"` (exclude untracked files), or `"off"` (no badge) |
 
 ## Attribution
 

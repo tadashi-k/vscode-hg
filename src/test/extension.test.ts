@@ -156,6 +156,43 @@ describe('vscode-hg extension', () => {
         }
     });
 
+    it('supports hg.countBadge all, tracked and off modes', async function () {
+        this.timeout(30000);
+        const repo = api.repositories()[0];
+        const rootUri = repo.repo.rootUri!;
+        const config = vscode.workspace.getConfiguration('hg', rootUri);
+        // Use Global (the test instance's isolated user settings) so the
+        // test does not create an untracked .vscode/settings.json in the repo.
+        const target = vscode.ConfigurationTarget.Global;
+        const previous = config.inspect<string>('countBadge')?.globalValue;
+
+        const counts = () => {
+            const tracked = repo.stagedGroup.resourceStates.length
+                + repo.workingGroup.resourceStates.length;
+            const untracked = repo.untrackedGroup.resourceStates.length;
+            return { tracked, untracked, all: tracked + untracked };
+        };
+
+        try {
+            // fixture starts with main.py modified and newfile.py untracked
+            await waitFor(() => counts().tracked > 0 && counts().untracked > 0);
+
+            await config.update('countBadge', 'all', target);
+            await waitFor(() => repo.repo.count === counts().all);
+
+            await config.update('countBadge', 'tracked', target);
+            await waitFor(() => repo.repo.count === counts().tracked);
+            if (repo.repo.count === counts().all) {
+                throw new Error('tracked count unexpectedly included untracked files');
+            }
+
+            await config.update('countBadge', 'off', target);
+            await waitFor(() => repo.repo.count === 0);
+        } finally {
+            await config.update('countBadge', previous, target);
+        }
+    });
+
     it('shows branch information', () => {
         const statusOut = execFileSync('hg', ['branch'], { cwd: root, env: HG_TEST_ENV })
             .toString().trim();

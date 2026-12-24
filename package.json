@@ -359,6 +359,22 @@
           "default": true,
           "description": "Refresh repository status automatically when files change"
         },
+        "hg.countBadge": {
+          "type": "string",
+          "enum": [
+            "all",
+            "tracked",
+            "off"
+          ],
+          "enumDescriptions": [
+            "Count all changes.",
+            "Count only tracked changes.",
+            "Turn off counter."
+          ],
+          "description": "Controls the Mercurial count badge",
+          "default": "all",
+          "scope": "resource"
+        },
         "hg.historyLimit": {
           "type": "number",
           "default": 200,

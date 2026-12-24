@@ -5,6 +5,8 @@ import { HgStatus, parseStatus, runHg, showHgError } from './hg';
 import { relPathInRepo, toHgUri } from './contentProvider';
 import { StatusIcons } from './statusIcons';
 
+type CountBadgeMode = 'all' | 'tracked' | 'off';
+
 export class HgRepository implements vscode.Disposable {
     readonly root: string;
     readonly repo: vscode.SourceControl;
@@ -66,6 +68,14 @@ export class HgRepository implements vscode.Disposable {
         }
 
         this.repo.inputBox.placeholder = 'Commit message (Mercurial)';
+
+        this.disposables.push(
+            vscode.workspace.onDidChangeConfiguration(e => {
+                if (e.affectsConfiguration('hg.countBadge', this.repo.rootUri)) {
+                    this.updateCountBadge();
+                }
+            })
+        );
 
         if (this.autoRefresh) {
             // root-wide native watching, like the Git extension: matches every
@@ -136,7 +146,7 @@ export class HgRepository implements vscode.Disposable {
             this.untrackedGroup.resourceStates = unstaged
                 .filter(s => s.code === '?')
                 .map(s => this.toResourceState(s));
-            this.repo.count = statuses.length;
+            this.updateCountBadge();
 
             // fire when the working-directory parent changes (external
             // commit, update, merge, ...) so views like Graph can reload;
@@ -160,6 +170,21 @@ export class HgRepository implements vscode.Disposable {
                 this.scheduleRefresh();
             }
         }
+    }
+
+    private updateCountBadge(): void {
+        const mode = vscode.workspace
+            .getConfiguration('hg', this.repo.rootUri)
+            .get<CountBadgeMode>('countBadge', 'all');
+        const tracked = this.stagedGroup.resourceStates.length
+            + this.workingGroup.resourceStates.length;
+        const untracked = this.untrackedGroup.resourceStates.length;
+
+        // Keep this explicit (rather than undefined on 'off') so VS Code
+        // does not add the resource states to the aggregate SCM badge.
+        this.repo.count = mode === 'off' ? 0
+            : mode === 'tracked' ? tracked
+            : tracked + untracked;
     }
 
     private toResourceState(s: HgStatus): vscode.SourceControlResourceState {
