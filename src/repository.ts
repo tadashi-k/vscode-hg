@@ -207,9 +207,13 @@ export class HgRepository implements vscode.Disposable {
             // when-clauses (e.g. added files offer "Forget" instead of
             // "Revert Changes"); always set so `!=` comparisons work
             contextValue: s.code === 'A' ? 'hg.added' : 'hg.tracked',
-            command: s.code !== '?' && s.code !== 'R'
-                ? { command: 'hg.showDiff', title: 'Show Diff', arguments: [this, fileUri] }
-                : undefined,
+            // untracked files have no parent revision to diff against:
+            // clicking them opens the working file directly
+            command: s.code === '?'
+                ? { command: 'hg.openFile', title: 'Open File', arguments: [fileUri] }
+                : s.code !== 'R'
+                    ? { command: 'hg.showDiff', title: 'Show Diff', arguments: [this, fileUri] }
+                    : undefined,
             decorations: {
                 iconPath: icons?.light ?? new vscode.ThemeIcon(icon),
                 light: icons ? { iconPath: icons.light } : undefined,

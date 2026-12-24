@@ -259,6 +259,67 @@ describe('vscode-hg extension', () => {
         void mainUri;
     });
 
+    it('opens untracked files on click instead of diffing', async function () {
+        this.timeout(30000);
+        const repo = api.repositories()[0];
+        const state = repo.untrackedGroup.resourceStates
+            .find(s => path.basename(s.resourceUri.fsPath) === 'newfile.py');
+        if (!state) { throw new Error('newfile.py is not in the Untracked Files group'); }
+        if (state.command?.command !== 'hg.openFile') {
+            throw new Error(`untracked row command is ${state.command?.command}, expected hg.openFile`);
+        }
+
+        await vscode.commands.executeCommand(
+            state.command.command, ...(state.command.arguments ?? [])
+        );
+        await waitFor(() =>
+            vscode.window.activeTextEditor?.document.uri.fsPath === state.resourceUri.fsPath);
+        await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+    });
+
+    it('contributes inline Open File and Revert Changes icons for Changes rows', () => {
+        const ext = vscode.extensions.all.find(e =>
+            e.id.endsWith('.vscode-hg') || e.id.endsWith('.mercurial-hg'))!;
+        const pkg = ext.packageJSON as {
+            contributes: {
+                commands: Array<{ command: string; icon?: string }>;
+                menus: Record<string, Array<{ command: string; when: string; group: string }>>;
+            };
+        };
+        const iconOf = (id: string) =>
+            pkg.contributes.commands.find(c => c.command === id)?.icon;
+        if (iconOf('hg.openFile') !== '$(go-to-file)') {
+            throw new Error(`unexpected hg.openFile icon: ${iconOf('hg.openFile')}`);
+        }
+        if (iconOf('hg.revert') !== '$(discard)') {
+            throw new Error(`unexpected hg.revert icon: ${iconOf('hg.revert')}`);
+        }
+
+        const menu = pkg.contributes.menus['scm/resourceState/context'];
+        const openInline = menu.find(e => e.command === 'hg.openFile' && e.group === 'inline@1');
+        const revertInline = menu.find(e => e.command === 'hg.revert' && e.group === 'inline@2');
+        if (!openInline || openInline.when !== 'scmProvider == hg && scmResourceGroup == working') {
+            throw new Error(`missing/invalid inline Open File menu: ${JSON.stringify(openInline)}`);
+        }
+        if (!revertInline || revertInline.when !==
+            'scmProvider == hg && scmResourceGroup == working && scmResourceState != hg.added') {
+            throw new Error(`missing/invalid inline Revert menu: ${JSON.stringify(revertInline)}`);
+        }
+    });
+
+    it('opens a file via the inline Open File command arguments', async function () {
+        this.timeout(30000);
+        const repo = api.repositories()[0];
+        const state = repo.workingGroup.resourceStates
+            .find(s => path.basename(s.resourceUri.fsPath) === 'main.py');
+        if (!state) { throw new Error('main.py is not in the Changes group'); }
+
+        await vscode.commands.executeCommand('hg.openFile', state);
+        await waitFor(() =>
+            vscode.window.activeTextEditor?.document.uri.fsPath === state.resourceUri.fsPath);
+        await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+    });
+
     it('renders native tree items with author description, hover tooltip and art icon', async function () {
         this.timeout(40000);
         const graph = api.historyGraph();

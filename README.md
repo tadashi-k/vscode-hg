@@ -23,7 +23,9 @@ similar to the built-in Git extension.
 - Git-style status letter badges (M/A/R/D/?) with Git's decoration colors at
   the right end of each row
 - Add untracked files, revert changes, open files, purge untracked files
-  (`hg purge`)
+  (`hg purge`); Changes rows also have inline **Open File** and **Revert
+  Changes** icons (Revert excludes newly added files); clicking an
+  untracked file opens it directly
 - Inline diff against the parent revision (`hg diff`-style view), both by
   clicking a file in the SCM view and via editor **gutter diff
   decorations** (through `quickDiffProvider`, like the Git extension)
