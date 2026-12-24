@@ -33,6 +33,8 @@ export class HgRepository implements vscode.Disposable {
     private refreshPending = false;
     /** last seen .hg/dirstate p1+p2 nodeids (hex), for onChangeParents */
     private lastParents?: string;
+    /** full hex node id of parent p1, for cache-busting quick-diff URIs */
+    private parentNode?: string;
 
 
     constructor(
@@ -50,8 +52,14 @@ export class HgRepository implements vscode.Disposable {
         // gutter diff decorations against the parent revision, like the Git extension
         this.repo.quickDiffProvider = {
             provideOriginalResource: (uri: vscode.Uri): vscode.Uri | undefined => {
+                if (uri.scheme !== 'file') { return undefined; }
                 const rel = relPathInRepo(this.root, uri);
-                return rel ? toHgUri(this.root, rel, '.') : undefined;
+                // Use the immutable p1 node hash (not '.') in the URI: VS Code's
+                // quick-diff model only swaps in a fresh original document when
+                // originalResource's URI string changes. With '#.', the cached
+                // hg: model kept pre-commit text and the added/changed gutter
+                // markers survived commits.
+                return rel ? toHgUri(this.root, rel, this.parentNode ?? '.') : undefined;
             }
         };
 
@@ -139,6 +147,20 @@ export class HgRepository implements vscode.Disposable {
             const staged = statuses.filter(s => this.stagedRel.has(s.path));
             const unstaged = statuses.filter(s => !this.stagedRel.has(s.path));
 
+            // Update parentNode BEFORE resourceStates: publishing new
+            // resourceStates fires onDidChangeResources, which triggers
+            // QuickDiffModel to re-query provideOriginalResource immediately.
+            // dirstate bytes 0..20 are p1 (20 bytes), bytes 20..40 are p2.
+            let parentsChanged = false;
+            try {
+                const dirstate = await fs.promises.readFile(
+                    path.join(this.root, '.hg', 'dirstate'));
+                this.parentNode = dirstate.subarray(0, 20).toString('hex');
+                const parents = dirstate.subarray(0, 40).toString('hex');
+                parentsChanged = this.lastParents !== undefined && parents !== this.lastParents;
+                this.lastParents = parents;
+            } catch { /* dirstate unreadable: keep previous parentNode */ }
+
             this.stagedGroup.resourceStates = staged.map(s => this.toResourceState(s));
             this.workingGroup.resourceStates = unstaged
                 .filter(s => s.code !== '?')
@@ -149,18 +171,10 @@ export class HgRepository implements vscode.Disposable {
             this.updateCountBadge();
 
             // fire when the working-directory parent changes (external
-            // commit, update, merge, ...) so views like Graph can reload;
-            // read from .hg/dirstate (first 40 bytes are the p1+p2 nodeids)
-            // rather than spawning another hg command on every refresh
-            try {
-                const dirstate = await fs.promises.readFile(
-                    path.join(this.root, '.hg', 'dirstate'));
-                const parents = dirstate.subarray(0, 40).toString('hex');
-                if (this.lastParents !== undefined && parents !== this.lastParents) {
-                    this.onChangeParents?.();
-                }
-                this.lastParents = parents;
-            } catch { /* dirstate unreadable: skip parent-change events */ }
+            // commit, update, merge, ...) so views like Graph can reload
+            if (parentsChanged) {
+                this.onChangeParents?.();
+            }
         } catch (err) {
             showHgError(err);
         } finally {
@@ -360,7 +374,7 @@ export class HgRepository implements vscode.Disposable {
             vscode.window.showWarningMessage(`Mercurial: ${fileUri.fsPath} is not inside repository ${this.root}`);
             return;
         }
-        const original = toHgUri(this.root, rel, '.');
+        const original = toHgUri(this.root, rel, this.parentNode ?? '.');
         const title = `Mercurial: ${rel} (parent) ↔ working`;
         await vscode.commands.executeCommand('vscode.diff', original, fileUri, title);
     }

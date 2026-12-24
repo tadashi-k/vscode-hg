@@ -259,6 +259,65 @@ describe('vscode-hg extension', () => {
         void mainUri;
     });
 
+    it('refreshes quick-diff original resource after commit (gutter indicators)', async function () {
+        this.timeout(30000);
+        const repo = api.repositories()[0];
+        const mainUri = vscode.Uri.file(path.join(root, 'main.py'));
+        const cts = new vscode.CancellationTokenSource();
+        const token = cts.token;
+        const qdp = repo.repo.quickDiffProvider!;
+
+        try {
+            await repo.refresh();
+            const origBefore = await qdp.provideOriginalResource!(mainUri, token);
+            if (!(origBefore instanceof vscode.Uri)) {
+                throw new Error('quickDiffProvider returned no original resource for main.py');
+            }
+            // Pre-load the pre-commit original model (under the old URI) so a
+            // stale cache would be observable if the URI did not change.
+            const docBefore = await vscode.workspace.openTextDocument(origBefore);
+            const textBefore = docBefore.getText();
+            const workBefore = fs.readFileSync(mainUri.fsPath, 'utf8');
+            if (textBefore === workBefore) {
+                throw new Error('expected main.py to differ from its parent before commit');
+            }
+
+            await repo.commit('test quick-diff refresh after commit', [mainUri]);
+            await waitFor(() => !repo.workingGroup.resourceStates
+                .some(r => r.resourceUri.fsPath === mainUri.fsPath));
+
+            const origAfter = await qdp.provideOriginalResource!(mainUri, token);
+            if (!(origAfter instanceof vscode.Uri)) {
+                throw new Error('quickDiffProvider returned no original resource after commit');
+            }
+            if (origAfter.toString() === origBefore.toString()) {
+                throw new Error(`quick-diff original URI did not change after commit: ${origAfter}`);
+            }
+            const expectedNode = execFileSync('hg', ['log', '-r', '.', '--template', '{node}'],
+                { cwd: root, env: HG_TEST_ENV }).toString().trim();
+            if (origAfter.fragment !== expectedNode) {
+                throw new Error(`original URI fragment ${origAfter.fragment} != parent node ${expectedNode}`);
+            }
+
+            const docAfter = await vscode.workspace.openTextDocument(origAfter);
+            const workAfter = fs.readFileSync(mainUri.fsPath, 'utf8');
+            if (docAfter.getText() !== workAfter) {
+                throw new Error('new quick-diff original content does not match committed working copy');
+            }
+            // the old open hg: model is allowed to keep its historical snapshot
+            if (docBefore.getText() !== textBefore) {
+                throw new Error('pre-commit snapshot model unexpectedly mutated');
+            }
+        } finally {
+            cts.dispose();
+            // later staging tests expect main.py to be modified in Changes
+            fs.appendFileSync(mainUri.fsPath, '// restore dirty state for staging tests\n', 'utf8');
+            await repo.refresh();
+            await waitFor(() => repo.workingGroup.resourceStates
+                .some(r => r.resourceUri.fsPath === mainUri.fsPath));
+        }
+    });
+
     it('opens untracked files on click instead of diffing', async function () {
         this.timeout(30000);
         const repo = api.repositories()[0];
@@ -277,7 +336,7 @@ describe('vscode-hg extension', () => {
         await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
     });
 
-    it('contributes inline Open File and Revert Changes icons for Changes rows', () => {
+    it('contributes inline action icons for Changes and Untracked Files rows', () => {
         const ext = vscode.extensions.all.find(e =>
             e.id.endsWith('.vscode-hg') || e.id.endsWith('.mercurial-hg'))!;
         const pkg = ext.packageJSON as {
@@ -288,22 +347,34 @@ describe('vscode-hg extension', () => {
         };
         const iconOf = (id: string) =>
             pkg.contributes.commands.find(c => c.command === id)?.icon;
-        if (iconOf('hg.openFile') !== '$(go-to-file)') {
-            throw new Error(`unexpected hg.openFile icon: ${iconOf('hg.openFile')}`);
-        }
-        if (iconOf('hg.revert') !== '$(discard)') {
-            throw new Error(`unexpected hg.revert icon: ${iconOf('hg.revert')}`);
+        const expectedIcons: Record<string, string> = {
+            'hg.openFile': '$(go-to-file)',
+            'hg.revert': '$(discard)',
+            'hg.deleteFile': '$(discard)',
+            'hg.stage': '$(add)',
+            'hg.add': '$(add)'
+        };
+        for (const [command, icon] of Object.entries(expectedIcons)) {
+            if (iconOf(command) !== icon) {
+                throw new Error(`unexpected ${command} icon: ${iconOf(command)} (expected ${icon})`);
+            }
         }
 
         const menu = pkg.contributes.menus['scm/resourceState/context'];
-        const openInline = menu.find(e => e.command === 'hg.openFile' && e.group === 'inline@1');
-        const revertInline = menu.find(e => e.command === 'hg.revert' && e.group === 'inline@2');
-        if (!openInline || openInline.when !== 'scmProvider == hg && scmResourceGroup == working') {
-            throw new Error(`missing/invalid inline Open File menu: ${JSON.stringify(openInline)}`);
-        }
-        if (!revertInline || revertInline.when !==
-            'scmProvider == hg && scmResourceGroup == working && scmResourceState != hg.added') {
-            throw new Error(`missing/invalid inline Revert menu: ${JSON.stringify(revertInline)}`);
+        const expectedInline = [
+            { command: 'hg.openFile', when: 'scmProvider == hg && scmResourceGroup == working', group: 'inline@1' },
+            { command: 'hg.revert', when: 'scmProvider == hg && scmResourceGroup == working && scmResourceState != hg.added', group: 'inline@2' },
+            { command: 'hg.stage', when: 'scmProvider == hg && scmResourceGroup == working', group: 'inline@3' },
+            { command: 'hg.openFile', when: 'scmProvider == hg && scmResourceGroup == untracked', group: 'inline@1' },
+            { command: 'hg.deleteFile', when: 'scmProvider == hg && scmResourceGroup == untracked', group: 'inline@2' },
+            { command: 'hg.add', when: 'scmProvider == hg && scmResourceGroup == untracked', group: 'inline@3' }
+        ];
+        for (const expected of expectedInline) {
+            const found = menu.some(e => e.command === expected.command
+                && e.group === expected.group && e.when === expected.when);
+            if (!found) {
+                throw new Error(`missing inline menu ${JSON.stringify(expected)}`);
+            }
         }
     });
 

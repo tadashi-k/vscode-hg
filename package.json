@@ -45,7 +45,8 @@
       {
         "command": "hg.add",
         "title": "Add",
-        "category": "Mercurial"
+        "category": "Mercurial",
+        "icon": "$(add)"
       },
       {
         "command": "hg.stage",
@@ -90,7 +91,8 @@
       {
         "command": "hg.deleteFile",
         "title": "Delete",
-        "category": "Mercurial"
+        "category": "Mercurial",
+        "icon": "$(discard)"
       },
       {
         "command": "hg.showDiff",
@@ -297,6 +299,26 @@
           "command": "hg.revert",
           "when": "scmProvider == hg && scmResourceGroup == working && scmResourceState != hg.added",
           "group": "inline@2"
+        },
+        {
+          "command": "hg.stage",
+          "when": "scmProvider == hg && scmResourceGroup == working",
+          "group": "inline@3"
+        },
+        {
+          "command": "hg.openFile",
+          "when": "scmProvider == hg && scmResourceGroup == untracked",
+          "group": "inline@1"
+        },
+        {
+          "command": "hg.deleteFile",
+          "when": "scmProvider == hg && scmResourceGroup == untracked",
+          "group": "inline@2"
+        },
+        {
+          "command": "hg.add",
+          "when": "scmProvider == hg && scmResourceGroup == untracked",
+          "group": "inline@3"
         }
       ]
     },
