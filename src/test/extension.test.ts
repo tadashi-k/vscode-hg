@@ -6,7 +6,7 @@ import { alignBlames, parseAnnotate, parseAnnotateNodes, splitLogBlocks } from '
 import { toHgUri } from '../contentProvider';
 import type { HgExtensionApi } from '../extension';
 import { GRAPH_LANE_WIDTH, GRAPH_ROW_HEIGHT } from '../graph';
-import { buildCommitRowSvgs } from '../graphModel';
+import { buildCommitRowModels, buildCommitRowSvgs } from '../graphModel';
 
 const HG_TEST_ENV = process.env.HGRCPATH
     ? { ...process.env, HGRCPATH: process.env.HGRCPATH }
@@ -488,6 +488,16 @@ describe('vscode-hg extension', () => {
         const linear = buildCommitRowSvgs([mk('o ', 0), mk('o ', 1)].reverse(), 1);
         if (!linear[0].includes('width="22"') || !svgs[0].includes('width="38"')) {
             throw new Error('icon width should be 6 + 16 * lanes');
+        }
+        // expanded commit file blocks keep vertical lane lines passing through them
+        const models = buildCommitRowModels(rows, 2);
+        // models[1] is the first branch commit, whose files sit between it and
+        // the next branch commit on the same lane (a straight two-lane interval)
+        if (!models[1].passSvg.includes('x1="11"') || !models[1].passSvg.includes('x1="27"')) {
+            throw new Error(`expanded branch commit should continue both lanes: ${models[1].passSvg}`);
+        }
+        if (models[3].passSvg !== '') {
+            throw new Error('oldest commit must not draw dangling lines below its files');
         }
     });
 

@@ -262,7 +262,20 @@ body {
     text-overflow: ellipsis;
 }
 .files {
+    position: relative;
     padding-bottom: 3px;
+}
+.files-items {
+    position: relative;
+}
+.pass-art {
+    position: absolute;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    height: 100%;
+    width: var(--hg-graph-w, 22px);
+    pointer-events: none;
 }
 .file {
     display: flex;
@@ -361,13 +374,21 @@ function closeMenu() {
 function renderFileList(node, files) {
     const host = list.querySelector('.files[data-owner="' + CSS.escape(node) + '"]');
     if (!host) { return; }
-    host.textContent = '';
+    // Only clear the file-item container: .pass-art (the vertical lane lines)
+    // lives alongside it and must survive async file list refreshes.
+    let container = host.querySelector('.files-items');
+    if (!container) {
+        container = document.createElement('div');
+        container.className = 'files-items';
+        host.appendChild(container);
+    }
+    container.textContent = '';
     if (!files || files.length === 0) {
         const empty = document.createElement('div');
         empty.className = 'empty';
         empty.style.paddingLeft = payload.iconWidth + 'px';
         empty.textContent = 'No changed files';
-        host.appendChild(empty);
+        container.appendChild(empty);
         return;
     }
     for (const f of files) {
@@ -405,7 +426,7 @@ function renderFileList(node, files) {
                 status: f.status
             });
         });
-        host.appendChild(row);
+        container.appendChild(row);
     }
 }
 
@@ -470,10 +491,19 @@ function buildCommitRow(item) {
     return row;
 }
 
-function buildFilesHost(node) {
+function buildFilesHost(node, passSvg) {
     const host = document.createElement('div');
     host.className = 'files';
     host.dataset.owner = node;
+    if (passSvg) {
+        const wrap = document.createElement('div');
+        wrap.className = 'pass-art';
+        wrap.innerHTML = passSvg;
+        host.appendChild(wrap);
+    }
+    const items = document.createElement('div');
+    items.className = 'files-items';
+    host.appendChild(items);
     return host;
 }
 
@@ -494,7 +524,7 @@ function render() {
             list.appendChild(buildCommitRow(item));
             const node = item.node.node;
             if (expanded.has(node)) {
-                const host = buildFilesHost(node);
+                const host = buildFilesHost(node, item.passSvg);
                 list.appendChild(host);
                 hostsToFill.push([node, host]);
             }
