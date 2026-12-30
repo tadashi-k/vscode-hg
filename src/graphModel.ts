@@ -1,7 +1,8 @@
 import * as vscode from 'vscode';
 import {
-    ChangesetFile, fetchChangesetFiles, fetchGraph, graphLanes,
-    GraphNode, GraphRow, GRAPH_ICON_WIDTH, GRAPH_ROW_HEIGHT, rowSvg
+    ChangesetFile, fetchChangesetFiles, fetchGraph, graphLanes, GraphNode, GraphRow,
+    GRAPH_ICON_WIDTH, GRAPH_ROW_HEIGHT, laneSegmentSvgElements, MAX_ICON_LANES,
+    nodeDotSvgElements
 } from './graph';
 
 /** True for art rows that only contain straight lane connectors (| : . space) */
@@ -11,9 +12,9 @@ export function isConnectorOnly(art: string): boolean {
 
 /** Serializable row model sent to the graph webview */
 export interface GraphViewItem {
-    kind: 'commit' | 'edge';
+    kind: 'commit';
     svg: string;
-    node?: GraphNode;
+    node: GraphNode;
 }
 
 export interface GraphWebviewPayload {
@@ -22,6 +23,109 @@ export interface GraphWebviewPayload {
     iconWidth: number;
     rowHeight: number;
     items: GraphViewItem[];
+}
+
+interface ScenePart {
+    minY: number;
+    maxY: number;
+    svg: string;
+}
+
+/**
+ * Build one 44x22 SVG per commit row (no extra rows for connectors/S-curves).
+ * Each SVG is a slice of one continuous scene whose commit dots sit at the
+ * centers of their rows, so vertical lanes and S-curves stay connected.
+ */
+export function buildCommitRowSvgs(rows: GraphRow[], lanes: number): string[] {
+    const commitRows: { index: number; row: GraphRow }[] = [];
+    for (let i = 0; i < rows.length; i++) {
+        if (rows[i].node) { commitRows.push({ index: i, row: rows[i] }); }
+    }
+    const count = commitRows.length;
+    if (count === 0) { return []; }
+
+    const pitch = GRAPH_ROW_HEIGHT;
+    const clamped = Math.max(1, Math.min(lanes, MAX_ICON_LANES));
+    const laneW = GRAPH_ICON_WIDTH / clamped;
+    const centerY = (k: number): number => (k + 0.5) * pitch;
+
+    // Intervals between consecutive commits in scene coordinates
+    const intervals: ScenePart[][] = [];
+    for (let k = 0; k < count - 1; k++) {
+        const a = commitRows[k];
+        const b = commitRows[k + 1];
+        const between = rows.slice(a.index + 1, b.index);
+        const edges = between.filter(r => !isConnectorOnly(r.art));
+        const parts: ScenePart[] = [];
+        const yStart = centerY(k);
+        const yEnd = centerY(k + 1);
+
+        if (edges.length === 0) {
+            // Straight lanes: continue '|' lanes from intermediate lines,
+            // plus even lane columns that are non-blank in BOTH commit rows
+            // (a commit lane shows 'o'/'@' on its row, not '|').
+            const maxLen = Math.max(a.row.art.length, b.row.art.length);
+            const artChars: string[] = new Array<string>(maxLen).fill(' ');
+            for (const r of between) {
+                for (let c = 0; c < r.art.length; c++) {
+                    if (r.art[c] === '|' || r.art[c] === ':') { artChars[c] = '|'; }
+                }
+            }
+            for (let c = 0; c < maxLen; c += 2) {
+                const ca = a.row.art[c] ?? ' ';
+                const cb = b.row.art[c] ?? ' ';
+                if (ca !== ' ' && cb !== ' ') { artChars[c] = '|'; }
+            }
+            const straightArt = artChars.join('');
+            parts.push({
+                minY: yStart,
+                maxY: yEnd,
+                svg: laneSegmentSvgElements(straightArt, yStart, yEnd, laneW)
+            });
+        } else {
+            // Tile [yStart, yEnd] with the branch/merge edge lines so the
+            // curves connect directly from commit A's center to commit B's center
+            const p = edges.length;
+            for (let j = 0; j < p; j++) {
+                const top = yStart + (j / p) * pitch;
+                const bottom = yStart + ((j + 1) / p) * pitch;
+                parts.push({
+                    minY: top,
+                    maxY: bottom,
+                    svg: laneSegmentSvgElements(edges[j].art, top, bottom, laneW)
+                });
+            }
+        }
+        intervals.push(parts);
+    }
+
+    const svgs: string[] = [];
+    for (let k = 0; k < count; k++) {
+        const { row } = commitRows[k];
+        const rowTop = k * pitch;
+        const rowBottom = rowTop + pitch;
+        const picked: string[] = [];
+        const collect = (parts: ScenePart[]): void => {
+            for (const part of parts) {
+                if (part.maxY >= rowTop && part.minY <= rowBottom) { picked.push(part.svg); }
+            }
+        };
+        if (k > 0) { collect(intervals[k - 1]); }
+        if (k < count - 1) { collect(intervals[k]); }
+        else {
+            // Short tail below the oldest commit if hg printed trailing lanes
+            const lastIndex = commitRows[count - 1].index;
+            const tail = rows.slice(lastIndex + 1).map(r => r.art).join('');
+            if (tail.includes('|')) {
+                picked.push(laneSegmentSvgElements(tail, centerY(k), rowBottom, laneW));
+            }
+        }
+        const dot = nodeDotSvgElements(row.art, laneW, centerY(k));
+        svgs.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${GRAPH_ICON_WIDTH}" height="${pitch}" viewBox="0 0 ${GRAPH_ICON_WIDTH} ${pitch}" style="overflow:hidden">`
+            + `<g transform="translate(0, ${-rowTop})">${picked.join('')}${dot}</g>`
+            + '</svg>');
+    }
+    return svgs;
 }
 
 /**
@@ -67,24 +171,19 @@ export class HgGraphModel {
         return fetchChangesetFiles(this.hgPath, root, node);
     }
 
-    /** Rows prepared for rendering (commit rows + branch/merge edge rows) */
+    /**
+     * One row per commit (no separate blank rows for S-curves or straight
+     * connectors). Each row's 44x22 SVG is a window into one continuous scene
+     * where commit dots sit at the row centers and branch/merge curves span
+     * directly between consecutive commit centers.
+     */
     viewItems(): GraphViewItem[] {
-        const items: GraphViewItem[] = [];
-        for (const row of this.rowsCache) {
-            if (row.node) {
-                items.push({
-                    kind: 'commit',
-                    svg: rowSvg(row.art, true, this.lanes),
-                    node: row.node
-                });
-            } else if (!isConnectorOnly(row.art)) {
-                items.push({
-                    kind: 'edge',
-                    svg: rowSvg(row.art, false, this.lanes)
-                });
-            }
-        }
-        return items;
+        const nodes = this.rowsCache.filter(r => r.node).map(r => r.node!);
+        return buildCommitRowSvgs(this.rowsCache, this.lanes).map((svg, i) => ({
+            kind: "commit" as const,
+            svg,
+            node: nodes[i]
+        }));
     }
 
     payload(): GraphWebviewPayload {

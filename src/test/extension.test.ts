@@ -6,6 +6,7 @@ import { alignBlames, parseAnnotate, parseAnnotateNodes, splitLogBlocks } from '
 import { toHgUri } from '../contentProvider';
 import type { HgExtensionApi } from '../extension';
 import { artSvgElements, GRAPH_ICON_WIDTH, GRAPH_ROW_HEIGHT } from '../graph';
+import { buildCommitRowSvgs } from '../graphModel';
 
 const HG_TEST_ENV = process.env.HGRCPATH
     ? { ...process.env, HGRCPATH: process.env.HGRCPATH }
@@ -403,6 +404,18 @@ describe('vscode-hg extension', () => {
         if (commits.length < 3) {
             throw new Error(`expected at least 3 commit rows, got ${commits.length}`);
         }
+        // no separate blank/edge rows for S-curves: one row per commit only
+        if (items.length !== graph.rows().filter(r => r.node).length || items.length !== commits.length) {
+            throw new Error(`expected only commit rows (${graph.rows().filter(r => r.node).length}), got ${items.length}`);
+        }
+        for (const item of items) {
+            const ty = parseFloat(item.svg.match(/translate\(0, (-?[\d.]+)\)/)?.[1] ?? '0');
+            const localCys = [...item.svg.matchAll(/<circle[^>]*\bcy="([\d.]+)"/g)]
+                .map(m => parseFloat(m[1]) + ty);
+            if (localCys.length === 0 || !localCys.every(cy => cy === GRAPH_ROW_HEIGHT / 2)) {
+                throw new Error(`commit dot is not centered in its row: ${item.svg}`);
+            }
+        }
         const first = commits[0].node;
         if (!first?.desc || !first.user || !first.node || typeof first.rev !== 'number') {
             throw new Error(`commit row lacks desc/user/rev/node: ${JSON.stringify(first)}`);
@@ -437,6 +450,37 @@ describe('vscode-hg extension', () => {
         // expanding a commit lazily lists its changed files
         const files = await graph.changedFiles(first.node);
         void files;
+    });
+
+    it('connects branch lanes vertically and draws S-curves without blank rows', () => {
+        const mk = (art: string, rev?: number) => ({
+            art,
+            ...(rev !== undefined
+                ? { node: { rev, node: String(rev), branch: 'default', user: 'u', date: '', desc: `c${rev}` } }
+                : {})
+        });
+        const rows = [
+            mk('@   ', 4), mk('|\\'), mk('| o ', 3), mk('| |'), mk('| o ', 2), mk('|/'), mk('o   ', 1)
+        ];
+        const svgs = buildCommitRowSvgs(rows, 2);
+        if (svgs.length !== 4) {
+            throw new Error(`expected 4 commit-only row SVGs, got ${svgs.length}`);
+        }
+        for (const svg of svgs) {
+            if (svg.includes('stroke="undefined"') || svg.includes('NaN')) {
+                throw new Error(`invalid SVG stroke/coordinate: ${svg}`);
+            }
+        }
+        // branch commits (index 1 and 2, lane 1 at x=33 when laneW=22) must have
+        // a vertical lane-1 line in the interval between them
+        const lane1Line = '<line x1="33"';
+        if (!svgs[1].includes(lane1Line) || !svgs[2].includes(lane1Line)) {
+            throw new Error(`lane-1 vertical line missing between branch commits: ${svgs[1]} / ${svgs[2]}`);
+        }
+        // merge and branch-out intervals must contain S-curves (cubic paths)
+        if (!svgs[0].includes('<path') || !svgs[2].includes('<path')) {
+            throw new Error('expected S-curve paths in fork and merge intervals');
+        }
     });
 
     it('lists changed files per commit and diffs a file at that revision', async function () {

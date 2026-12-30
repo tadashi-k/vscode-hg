@@ -95,7 +95,8 @@ export async function fetchChangesetFiles(
 const PALETTE = ['#4fc1ff', '#b180d7', '#f19f39', '#6cd9cc', '#e06c75', '#98c379'];
 
 export function colorAt(col: number): string {
-    return PALETTE[((col % PALETTE.length) + PALETTE.length) % PALETTE.length];
+    const idx = Math.round(col);
+    return PALETTE[((idx % PALETTE.length) + PALETTE.length) % PALETTE.length];
 }
 
 /** Most lanes drawn in one row icon (icons stay legible beyond this) */
@@ -202,6 +203,83 @@ export function artSvgElements(
         }
     }
     return parts.join('');
+}
+
+/**
+ * Draw a slice of graph lane geometry (| / \\ _ etc.) from yTop to yBottom.
+ * Curves use cubic Beziers with vertical handles so they leave and join
+ * vertical lane lines tangentially at both ends. Node chars are ignored here;
+ * draw them with nodeDotSvgElements() so dots sit on top of the lines.
+ */
+export function laneSegmentSvgElements(
+    art: string,
+    yTop: number,
+    yBottom: number,
+    laneW: number
+): string {
+    const parts: string[] = [];
+    const x = (i: number): number => ((i + 1) * laneW) / 2;
+    const W = Math.max(1.2, Math.min(2, laneW * 0.2));
+
+    for (let i = 0; i < art.length; i++) {
+        const c = art[i];
+        if (c === ' ') { continue; }
+        const isEdge = c === '/' || c === '_' || c === '\\';
+        const lane = isEdge ? (i + 1) / 2 : i / 2;
+        const color = colorAt(lane);
+        const xi = x(i);
+        switch (c) {
+            case '|':
+            case ':':
+            case '.':
+            case '+':
+                parts.push(`<line x1="${xi}" y1="${yTop}" x2="${xi}" y2="${yBottom}" stroke="${color}" stroke-width="${W}"/>`);
+                break;
+            case '\\': {
+                const x1 = x(i - 1);
+                const x2 = x(i + 1);
+                const ym = (yTop + yBottom) / 2;
+                parts.push(`<path d="M ${x1} ${yTop} C ${x1} ${ym} ${x2} ${ym} ${x2} ${yBottom}" stroke="${color}" stroke-width="${W}" fill="none"/>`);
+                break;
+            }
+            case '/': {
+                const x1 = x(i + 1);
+                const x2 = x(i - 1);
+                const ym = (yTop + yBottom) / 2;
+                parts.push(`<path d="M ${x1} ${yTop} C ${x1} ${ym} ${x2} ${ym} ${x2} ${yBottom}" stroke="${color}" stroke-width="${W}" fill="none"/>`);
+                break;
+            }
+            case '_':
+                parts.push(`<line x1="${xi}" y1="${(yTop + yBottom) / 2}" x2="${x(i + 1)}" y2="${(yTop + yBottom) / 2}" stroke="${color}" stroke-width="${W}"/>`);
+                break;
+            default:
+                break;
+        }
+    }
+    return parts.join('');
+}
+
+/**
+ * Draw the node dot ('o', '@', 'x') found in a commit's art at (laneX, cy).
+ * '@' is drawn as a ring filled with the sidebar background so lane lines
+ * passing underneath do not show through its center.
+ */
+export function nodeDotSvgElements(art: string, laneW: number, cy: number): string {
+    const x = (i: number): number => ((i + 1) * laneW) / 2;
+    const NODE_R = Math.max(2.2, Math.min(5, laneW * 0.45));
+    for (let i = 0; i < art.length; i++) {
+        const c = art[i];
+        if (c !== 'o' && c !== '@' && c !== 'x') { continue; }
+        const xi = x(i);
+        const color = colorAt(i / 2);
+        if (c === '@') {
+            const r = NODE_R + 1;
+            return `<circle cx="${xi}" cy="${cy}" r="${r}" fill="var(--vscode-sideBar-background, #1e1e1e)" stroke="${color}" stroke-width="2"/>`;
+        }
+        const opacity = c === 'x' ? ' fill-opacity="0.4"' : '';
+        return `<circle cx="${xi}" cy="${cy}" r="${NODE_R}" fill="${color}"${opacity}/>`;
+    }
+    return '';
 }
 
 /** Width and height of one graph lane icon in the webview graph */
