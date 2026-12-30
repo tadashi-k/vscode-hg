@@ -41,7 +41,7 @@ similar to the built-in Git extension.
 - **Graph view in the Source Control area**: like the built-in Git
   extension's Source Control Graph — a `Graph` section appears next to
   Repositories/Changes. Rendered as a webview so each row can show a full
-  44x22 SVG graph column with colored lanes and dots (branches/merges
+  SVG graph column sized `6 + 16 * lanes` px with colored lanes and dots (branches/merges
   drawn as smooth curves, not ASCII art).
   Click a commit to expand its changed files (M/A/R badges); click a file
   to open the side-by-side diff *at that commit*. Right-click for

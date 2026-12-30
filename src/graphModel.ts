@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import {
     ChangesetFile, fetchChangesetFiles, fetchGraph, graphLanes, GraphNode, GraphRow,
-    GRAPH_ICON_WIDTH, GRAPH_ROW_HEIGHT, laneSegmentSvgElements, MAX_ICON_LANES,
+    GRAPH_LANE_WIDTH, GRAPH_ROW_HEIGHT, graphIconWidth, laneSegmentSvgElements,
     nodeDotSvgElements
 } from './graph';
 
@@ -32,7 +32,8 @@ interface ScenePart {
 }
 
 /**
- * Build one 44x22 SVG per commit row (no extra rows for connectors/S-curves).
+ * Build one SVG per commit row (no extra rows for connectors/S-curves).
+ * The icon width is 6 + 16 * lane count and lane pitch is 16px.
  * Each SVG is a slice of one continuous scene whose commit dots sit at the
  * centers of their rows, so vertical lanes and S-curves stay connected.
  */
@@ -45,8 +46,8 @@ export function buildCommitRowSvgs(rows: GraphRow[], lanes: number): string[] {
     if (count === 0) { return []; }
 
     const pitch = GRAPH_ROW_HEIGHT;
-    const clamped = Math.max(1, Math.min(lanes, MAX_ICON_LANES));
-    const laneW = GRAPH_ICON_WIDTH / clamped;
+    const laneW = GRAPH_LANE_WIDTH;
+    const iconWidth = graphIconWidth(lanes);
     const centerY = (k: number): number => (k + 0.5) * pitch;
 
     // Intervals between consecutive commits in scene coordinates
@@ -121,7 +122,7 @@ export function buildCommitRowSvgs(rows: GraphRow[], lanes: number): string[] {
             }
         }
         const dot = nodeDotSvgElements(row.art, laneW, centerY(k));
-        svgs.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${GRAPH_ICON_WIDTH}" height="${pitch}" viewBox="0 0 ${GRAPH_ICON_WIDTH} ${pitch}" style="overflow:hidden">`
+        svgs.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${iconWidth}" height="${pitch}" viewBox="0 0 ${iconWidth} ${pitch}" style="overflow:hidden">`
             + `<g transform="translate(0, ${-rowTop})">${picked.join('')}${dot}</g>`
             + '</svg>');
     }
@@ -173,7 +174,7 @@ export class HgGraphModel {
 
     /**
      * One row per commit (no separate blank rows for S-curves or straight
-     * connectors). Each row's 44x22 SVG is a window into one continuous scene
+     * connectors). Each row's SVG is a window into one continuous scene
      * where commit dots sit at the row centers and branch/merge curves span
      * directly between consecutive commit centers.
      */
@@ -190,7 +191,7 @@ export class HgGraphModel {
         return {
             root: this.getRepoRoots()[0] ?? '',
             lanes: this.lanes,
-            iconWidth: GRAPH_ICON_WIDTH,
+            iconWidth: graphIconWidth(this.lanes),
             rowHeight: GRAPH_ROW_HEIGHT,
             items: this.viewItems()
         };

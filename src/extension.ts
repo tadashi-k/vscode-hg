@@ -67,7 +67,7 @@ export class HgExtension implements vscode.Disposable {
 
         const folders = vscode.workspace.workspaceFolders ?? [];
         // "Graph" WEBVIEW view in the Source Control view container.
-        // A webview renders each hg log -G row as an inline 44x22 SVG (a native
+        // A webview renders each hg log -G row as a 16px-per-lane SVG (a native
         // TreeView icon would be forced into a 16px-wide box).
         // Register the provider before repo detection so the view can resolve
         // as soon as it becomes visible.

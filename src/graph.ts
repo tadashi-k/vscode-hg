@@ -218,7 +218,7 @@ export function laneSegmentSvgElements(
     laneW: number
 ): string {
     const parts: string[] = [];
-    const x = (i: number): number => ((i + 1) * laneW) / 2;
+    const x = (i: number): number => GRAPH_ICON_PADDING + ((i + 1) * laneW) / 2;
     const W = Math.max(1.2, Math.min(2, laneW * 0.2));
 
     for (let i = 0; i < art.length; i++) {
@@ -265,7 +265,7 @@ export function laneSegmentSvgElements(
  * passing underneath do not show through its center.
  */
 export function nodeDotSvgElements(art: string, laneW: number, cy: number): string {
-    const x = (i: number): number => ((i + 1) * laneW) / 2;
+    const x = (i: number): number => GRAPH_ICON_PADDING + ((i + 1) * laneW) / 2;
     const NODE_R = Math.max(2.2, Math.min(5, laneW * 0.45));
     for (let i = 0; i < art.length; i++) {
         const c = art[i];
@@ -283,8 +283,16 @@ export function nodeDotSvgElements(art: string, laneW: number, cy: number): stri
 }
 
 /** Width and height of one graph lane icon in the webview graph */
-export const GRAPH_ICON_WIDTH = 44;
+/** Per-lane pitch (px) and outer left/right gutter (px) for the webview graph */
+export const GRAPH_LANE_WIDTH = 16;
+export const GRAPH_ICON_PADDING = 3;
 export const GRAPH_ROW_HEIGHT = 22;
+
+/** Total icon width: 6 + 16 * lane count (= 3px gutter + 16px per lane + 3px gutter) */
+export function graphIconWidth(lanes: number): number {
+    const clamped = Math.max(1, Math.min(lanes, MAX_ICON_LANES));
+    return 2 * GRAPH_ICON_PADDING + GRAPH_LANE_WIDTH * clamped;
+}
 
 /**
  * Render one row of `hg log -G` art as a standalone inline SVG element.
@@ -295,7 +303,7 @@ export function rowSvg(
     art: string,
     isCommit: boolean,
     lanes = 1,
-    width = GRAPH_ICON_WIDTH,
+    width = graphIconWidth(lanes),
     height = GRAPH_ROW_HEIGHT
 ): string {
     const clamped = Math.max(1, Math.min(lanes, MAX_ICON_LANES));

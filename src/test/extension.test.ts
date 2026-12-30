@@ -5,7 +5,7 @@ import * as vscode from 'vscode';
 import { alignBlames, parseAnnotate, parseAnnotateNodes, splitLogBlocks } from '../annotate';
 import { toHgUri } from '../contentProvider';
 import type { HgExtensionApi } from '../extension';
-import { artSvgElements, GRAPH_ICON_WIDTH, GRAPH_ROW_HEIGHT } from '../graph';
+import { GRAPH_LANE_WIDTH, GRAPH_ROW_HEIGHT } from '../graph';
 import { buildCommitRowSvgs } from '../graphModel';
 
 const HG_TEST_ENV = process.env.HGRCPATH
@@ -393,7 +393,7 @@ describe('vscode-hg extension', () => {
         await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
     });
 
-    it('renders 44x22 graph SVGs and webview commit rows', async function () {
+    it('sizes graph SVGs to 22px per lane and renders webview commit rows', async function () {
         this.timeout(40000);
         const graph = api.historyGraph();
         if (!graph) { throw new Error('Graph view not created'); }
@@ -420,32 +420,35 @@ describe('vscode-hg extension', () => {
         if (!first?.desc || !first.user || !first.node || typeof first.rev !== 'number') {
             throw new Error(`commit row lacks desc/user/rev/node: ${JSON.stringify(first)}`);
         }
+        const expectedWidth = 6 + 16 * graph.iconLanes();
         for (const item of items) {
-            if (!item.svg.includes(`width="${GRAPH_ICON_WIDTH}"`) ||
+            if (!item.svg.includes(`width="${expectedWidth}"`) ||
                 !item.svg.includes(`height="${GRAPH_ROW_HEIGHT}"`) ||
-                !item.svg.includes(`viewBox="0 0 ${GRAPH_ICON_WIDTH} ${GRAPH_ROW_HEIGHT}"`)) {
-                throw new Error(`graph row SVG is not 44x22: ${item.svg.slice(0, 120)}`);
+                !item.svg.includes(`viewBox="0 0 ${expectedWidth} ${GRAPH_ROW_HEIGHT}"`)) {
+                throw new Error(`graph row SVG width does not match ${expectedWidth}: ${item.svg.slice(0, 120)}`);
             }
         }
+        if (graph.payload().iconWidth !== expectedWidth) {
+            throw new Error(`payload iconWidth ${graph.payload().iconWidth} !== ${expectedWidth}`);
+        }
         // the whole graph (incl. the merged feature branch) needs more
-        // than one lane: all lanes must fit inside the 44px SVG
+        // than one lane: all lanes must fit inside the icon-width SVG
         if (graph.iconLanes() < 2) {
             throw new Error(`expected >= 2 lanes for a branched repo, got ${graph.iconLanes()}`);
         }
-        for (const row of graph.rows()) {
-            if (row.art.length > 2 && row.art[2] !== ' ') {
-                const laneW = GRAPH_ICON_WIDTH / graph.iconLanes();
-                const expectedX = ((2 + 1) * laneW) / 2;
-                const svg = artSvgElements(row.art, !!row.node, GRAPH_ROW_HEIGHT, 0, laneW);
-                const xs = [...svg.matchAll(/(?:x|x1|cx)="(-?[\d.]+)"/g)].map(m => parseFloat(m[1]));
-                if (!xs.some(v => Math.abs(v - expectedX) < 0.11)) {
-                    throw new Error(`lane-1 art not drawn in icon for art ${JSON.stringify(row.art)}`);
-                }
+        const commitRows = graph.rows().filter(r => r.node);
+        for (let idx = 0; idx < commitRows.length; idx++) {
+            const art = commitRows[idx].art;
+            const col = [...art].findIndex(ch => ch === 'o' || ch === '@' || ch === 'x');
+            const expectedCx = 3 + ((col + 1) * GRAPH_LANE_WIDTH) / 2;
+            const cxs = [...items[idx].svg.matchAll(/<circle[^>]*\bcx="([\d.]+)"/g)].map(m => parseFloat(m[1]));
+            if (!cxs.some(cx => Math.abs(cx - expectedCx) < 0.01)) {
+                throw new Error(`dot cx mismatch for art ${JSON.stringify(art)}: ${items[idx].svg}`);
             }
         }
         const html = graph.renderHtml();
-        if (!html.includes('Content-Security-Policy') || !html.includes(`width: ${GRAPH_ICON_WIDTH}px`)) {
-            throw new Error('webview HTML is missing CSP or 44px icon width style');
+        if (!html.includes('Content-Security-Policy') || !html.includes('--hg-graph-w')) {
+            throw new Error('webview HTML is missing CSP or dynamic graph-width style');
         }
         // expanding a commit lazily lists its changed files
         const files = await graph.changedFiles(first.node);
@@ -471,15 +474,20 @@ describe('vscode-hg extension', () => {
                 throw new Error(`invalid SVG stroke/coordinate: ${svg}`);
             }
         }
-        // branch commits (index 1 and 2, lane 1 at x=33 when laneW=22) must have
-        // a vertical lane-1 line in the interval between them
-        const lane1Line = '<line x1="33"';
+        // branch commits (index 1 and 2, lane 1 at x = 3 + 24 = 27 when laneW=16)
+        // must have a vertical lane-1 line in the interval between them
+        const lane1Line = '<line x1="27"';
         if (!svgs[1].includes(lane1Line) || !svgs[2].includes(lane1Line)) {
             throw new Error(`lane-1 vertical line missing between branch commits: ${svgs[1]} / ${svgs[2]}`);
         }
         // merge and branch-out intervals must contain S-curves (cubic paths)
         if (!svgs[0].includes('<path') || !svgs[2].includes('<path')) {
             throw new Error('expected S-curve paths in fork and merge intervals');
+        }
+        // icon width: 6 + 16*lanes -> 22px for 1 lane, 38px for 2 lanes
+        const linear = buildCommitRowSvgs([mk('o ', 0), mk('o ', 1)].reverse(), 1);
+        if (!linear[0].includes('width="22"') || !svgs[0].includes('width="38"')) {
+            throw new Error('icon width should be 6 + 16 * lanes');
         }
     });
 

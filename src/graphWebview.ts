@@ -1,6 +1,6 @@
 import * as crypto from 'crypto';
 import * as vscode from 'vscode';
-import { ChangesetFile, GRAPH_ICON_WIDTH } from './graph';
+import { ChangesetFile } from './graph';
 import { GraphWebviewPayload, HgGraphModel } from './graphModel';
 import { showFileDiffAtRevision, showRevisionDetails, showRevisionDiff, updateToRevision } from './revisions';
 
@@ -17,7 +17,7 @@ interface WebviewMessage {
 /**
  * The Mercurial history graph as a webview view in the Source Control area.
  * Unlike a native TreeView (whose icon is forced into a 16px box), this renders
- * each `hg log -G` row as an inline 44x22 SVG next to the commit text.
+ * each `hg log -G` row as an inline SVG sized (6 + 16 * lanes) px next to text.
  */
 export class HgGraphWebviewProvider implements vscode.WebviewViewProvider, vscode.Disposable {
     static readonly viewId = 'hg.graph';
@@ -231,8 +231,8 @@ body {
 }
 .row.edge { pointer-events: none; }
 .art {
-    flex: 0 0 ${GRAPH_ICON_WIDTH}px;
-    width: ${GRAPH_ICON_WIDTH}px;
+    flex: 0 0 var(--hg-graph-w, 22px);
+    width: var(--hg-graph-w, 22px);
     height: 22px;
     display: block;
 }
@@ -479,6 +479,7 @@ function buildFilesHost(node) {
 
 function render() {
     closeMenu();
+    document.documentElement.style.setProperty('--hg-graph-w', payload.iconWidth + 'px');
     list.textContent = '';
     if (!payload.items.some(i => i.kind === 'commit')) {
         const empty = document.createElement('div');
