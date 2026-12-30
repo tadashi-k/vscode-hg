@@ -37,7 +37,7 @@ Config lives in `.vscode-test.mjs` (tests in `src/test/`, sample repo at
 `../hg-example-repo`, mocha BDD ui, `HGRCPATH` pointing to
 `../.hg-test-hgrc` so commits can run). The tests verify SCM registration,
 status detection (modified + untracked), branch info, the webview graph,
-the SCM-area graph tree view, staged-changes behavior (stage/unstage,
+the SCM-area graph webview view, staged-changes behavior (stage/unstage,
 staged-only commit, staging untracked files), and end-to-end commit
 through the `hg.commit` command.
 

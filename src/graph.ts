@@ -204,6 +204,29 @@ export function artSvgElements(
     return parts.join('');
 }
 
+/** Width and height of one graph lane icon in the webview graph */
+export const GRAPH_ICON_WIDTH = 44;
+export const GRAPH_ROW_HEIGHT = 22;
+
+/**
+ * Render one row of `hg log -G` art as a standalone inline SVG element.
+ * Unlike TreeItem.iconPath (which VS Code forces into a 16px-wide box),
+ * a webview displays this SVG at its exact width and height.
+ */
+export function rowSvg(
+    art: string,
+    isCommit: boolean,
+    lanes = 1,
+    width = GRAPH_ICON_WIDTH,
+    height = GRAPH_ROW_HEIGHT
+): string {
+    const clamped = Math.max(1, Math.min(lanes, MAX_ICON_LANES));
+    const laneW = width / clamped;
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`
+        + artSvgElements(art, isCommit, height, 0, laneW)
+        + '</svg>';
+}
+
 /**
  * Icon for a tree row: a square 22x22 viewBox so it fills the tree's
  * 16x16 icon box and the node dot renders as a proper circle (like Git).
@@ -213,11 +236,7 @@ export function artSvgElements(
  * vertical lines, a branch commit `| o` shows its dot on lane 1, etc.
  */
 export function rowIconUri(art: string, isCommit: boolean, lanes = 1): vscode.Uri {
-    const clamped = Math.max(1, Math.min(lanes, MAX_ICON_LANES));
-    const laneW = 22 / clamped;
-    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 22 22">'
-        + artSvgElements(art, isCommit, 22, 0, laneW)
-        + '</svg>';
+    const svg = rowSvg(art, isCommit, lanes, 22, 22);
     return vscode.Uri.parse('data:image/svg+xml;base64,' + Buffer.from(svg, 'utf8').toString('base64'));
 }
 

@@ -5,7 +5,7 @@ import * as vscode from 'vscode';
 import { alignBlames, parseAnnotate, parseAnnotateNodes, splitLogBlocks } from '../annotate';
 import { toHgUri } from '../contentProvider';
 import type { HgExtensionApi } from '../extension';
-import { artSvgElements } from '../graph';
+import { artSvgElements, GRAPH_ICON_WIDTH, GRAPH_ROW_HEIGHT } from '../graph';
 
 const HG_TEST_ENV = process.env.HGRCPATH
     ? { ...process.env, HGRCPATH: process.env.HGRCPATH }
@@ -220,13 +220,14 @@ describe('vscode-hg extension', () => {
         }
     });
 
-    it('creates the native Graph tree view in the Source Control area', async function () {
+    it('resolves the Graph webview view in the Source Control area', async function () {
+        this.timeout(40000);
         const graph = api.historyGraph();
-        if (!graph) { throw new Error('Graph tree view not created'); }
-        // a native TreeView is attached synchronously at activation
-        if (!graph.isResolved) {
-            throw new Error('Graph tree view was not attached (createTreeView missing?)');
-        }
+        if (!graph) { throw new Error('Graph webview provider not created'); }
+        if (graph.isResolved) { return; }
+        await vscode.commands.executeCommand('workbench.view.scm');
+        await vscode.commands.executeCommand('hg.graph.focus');
+        await waitFor(() => graph.isResolved, 20000);
     });
 
     it('shows a diff when a file in Changes is clicked', async function () {
@@ -391,49 +392,49 @@ describe('vscode-hg extension', () => {
         await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
     });
 
-    it('renders native tree items with author description, hover tooltip and art icon', async function () {
+    it('renders 44x22 graph SVGs and webview commit rows', async function () {
         this.timeout(40000);
         const graph = api.historyGraph();
         if (!graph) { throw new Error('Graph view not created'); }
         await graph.refresh();
         await sleep(300);
-        const items = await graph.dumpTree();
+        const items = graph.viewItems();
         const commits = items.filter(i => i.kind === 'commit');
         if (commits.length < 3) {
-            throw new Error(`expected at least 3 commit tree items, got ${commits.length}`);
+            throw new Error(`expected at least 3 commit rows, got ${commits.length}`);
         }
-        const first = commits[0];
-        if (!first.label) {
-            throw new Error('commit tree item has no label (commit message)');
+        const first = commits[0].node;
+        if (!first?.desc || !first.user || !first.node || typeof first.rev !== 'number') {
+            throw new Error(`commit row lacks desc/user/rev/node: ${JSON.stringify(first)}`);
         }
-        if (!first.description) {
-            throw new Error('commit tree item has no description (author) - git shows the author right of the title');
-        }
-        if (!first.tooltip || !(/r\d+/.test(first.tooltip) && first.node && first.tooltip.includes(first.node))) {
-            throw new Error(`commit tree item tooltip misses rev/node: ${first.tooltip}`);
-        }
-        if (!first.hasIcon) {
-            throw new Error('commit tree item has no graph art icon (iconPath missing)');
+        for (const item of items) {
+            if (!item.svg.includes(`width="${GRAPH_ICON_WIDTH}"`) ||
+                !item.svg.includes(`height="${GRAPH_ROW_HEIGHT}"`) ||
+                !item.svg.includes(`viewBox="0 0 ${GRAPH_ICON_WIDTH} ${GRAPH_ROW_HEIGHT}"`)) {
+                throw new Error(`graph row SVG is not 44x22: ${item.svg.slice(0, 120)}`);
+            }
         }
         // the whole graph (incl. the merged feature branch) needs more
-        // than one lane: row icons must compress ALL lanes into the icon,
-        // not clip to the leftmost one
+        // than one lane: all lanes must fit inside the 44px SVG
         if (graph.iconLanes() < 2) {
             throw new Error(`expected >= 2 lanes for a branched repo, got ${graph.iconLanes()}`);
         }
         for (const row of graph.rows()) {
-            // every char column hg printed must be drawn inside the 22px icon
             if (row.art.length > 2 && row.art[2] !== ' ') {
-                const laneW = 22 / graph.iconLanes();
+                const laneW = GRAPH_ICON_WIDTH / graph.iconLanes();
                 const expectedX = ((2 + 1) * laneW) / 2;
-                const svg = artSvgElements(row.art, !!row.node, 22, 0, laneW);
+                const svg = artSvgElements(row.art, !!row.node, GRAPH_ROW_HEIGHT, 0, laneW);
                 const xs = [...svg.matchAll(/(?:x|x1|cx)="(-?[\d.]+)"/g)].map(m => parseFloat(m[1]));
                 if (!xs.some(v => Math.abs(v - expectedX) < 0.11)) {
                     throw new Error(`lane-1 art not drawn in icon for art ${JSON.stringify(row.art)}`);
                 }
             }
         }
-        // expanding a commit lazily lists its changed files as children
+        const html = graph.renderHtml();
+        if (!html.includes('Content-Security-Policy') || !html.includes(`width: ${GRAPH_ICON_WIDTH}px`)) {
+            throw new Error('webview HTML is missing CSP or 44px icon width style');
+        }
+        // expanding a commit lazily lists its changed files
         const files = await graph.changedFiles(first.node);
         void files;
     });

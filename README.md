@@ -40,8 +40,9 @@ similar to the built-in Git extension.
   diff / `hg update -r` / copy commit hash or message
 - **Graph view in the Source Control area**: like the built-in Git
   extension's Source Control Graph — a `Graph` section appears next to
-  Repositories/Changes, rendering the revision graph with colored SVG
-  lanes and dots (branches/merges drawn as real curves, not ASCII art).
+  Repositories/Changes. Rendered as a webview so each row can show a full
+  44x22 SVG graph column with colored lanes and dots (branches/merges
+  drawn as smooth curves, not ASCII art).
   Click a commit to expand its changed files (M/A/R badges); click a file
   to open the side-by-side diff *at that commit*. Right-click for
   details / whole-commit diff / `hg update -r`. Toggle with

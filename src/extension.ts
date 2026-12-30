@@ -3,10 +3,9 @@ import * as vscode from 'vscode';
 import { runHg } from './hg';
 import { HgAnnotateInlayHintsProvider } from './annotate';
 import { HgContentProvider } from './contentProvider';
-import { HgTreeItem, HgGraphTree } from './graphTree';
+import { HgGraphWebviewProvider } from './graphWebview';
 import { HgRepository } from './repository';
 import { ensureStatusIcons } from './statusIcons';
-import { HgGraphFileDecorationProvider } from './decorations';
 import { showFileDiffAtRevision, showRevisionDetails, showRevisionDiff, updateToRevision } from './revisions';
 
 export class HgExtension implements vscode.Disposable {
@@ -14,8 +13,7 @@ export class HgExtension implements vscode.Disposable {
     private contentProvider?: vscode.Disposable;
     private annotateProvider?: HgAnnotateInlayHintsProvider;
     private annotateInlayDisposable?: vscode.Disposable;
-    private graphTree?: HgGraphTree;
-    private graphTreeView?: vscode.TreeView<vscode.TreeItem>;
+    private graphWebview?: HgGraphWebviewProvider;
     private hgPath = 'hg';
     private readonly changeEmitter = new vscode.EventEmitter<void>();
     /** Fired when repository state changes (commit, refresh, clean, ...) */
@@ -48,22 +46,6 @@ export class HgExtension implements vscode.Disposable {
         );
         context.subscriptions.push(this.contentProvider);
 
-        // colored status-letter badges at the right end of the Graph view's
-        // changed-file rows, like the Git extension's graph
-        const graphDecorations = new HgGraphFileDecorationProvider();
-        // @types/vscode >= 1.146 moves registerFileDecorationProvider to
-        // window; older runtimes (engine ^1.99) have it on workspace -
-        // use whichever exists
-        type DecorationRegistrar = (p: vscode.FileDecorationProvider) => vscode.Disposable;
-        const registerDecoration: DecorationRegistrar | undefined =
-            (vscode.window as unknown as { registerFileDecorationProvider?: DecorationRegistrar }).registerFileDecorationProvider
-            ?? (vscode.workspace as unknown as { registerFileDecorationProvider?: DecorationRegistrar }).registerFileDecorationProvider;
-        if (registerDecoration) {
-            context.subscriptions.push(registerDecoration(graphDecorations));
-        } else {
-            console.error('[vscode-hg] registerFileDecorationProvider not available; Graph badges disabled');
-        }
-
         // annotate mode ("blame" beside line numbers)
         this.annotateProvider = new HgAnnotateInlayHintsProvider(
             hgPath,
@@ -84,23 +66,30 @@ export class HgExtension implements vscode.Disposable {
         const statusIcons = await ensureStatusIcons(context.globalStorageUri);
 
         const folders = vscode.workspace.workspaceFolders ?? [];
-        // "Graph" NATIVE tree view in the Source Control view container
-        // (like the built-in Git extension's Source Control Graph)
-        this.graphTree = new HgGraphTree(
+        // "Graph" WEBVIEW view in the Source Control view container.
+        // A webview renders each hg log -G row as an inline 44x22 SVG (a native
+        // TreeView icon would be forced into a 16px-wide box).
+        // Register the provider before repo detection so the view can resolve
+        // as soon as it becomes visible.
+        this.graphWebview = new HgGraphWebviewProvider(
             hgPath,
             () => this._repositories.map(r => r.root),
-            cb => this.onDidChangeRepos(cb)
+            cb => this.onDidChangeRepos(cb),
+            async () => {
+                await Promise.all(this._repositories.map(r => r.refresh()));
+                this.fireChange();
+            }
         );
-        this.graphTreeView = vscode.window.createTreeView('hg.graph', {
-            treeDataProvider: this.graphTree
-        });
-        this.graphTree.view = this.graphTreeView;
-        context.subscriptions.push(this.graphTree, this.graphTreeView);
+        context.subscriptions.push(
+            this.graphWebview,
+            vscode.window.registerWebviewViewProvider(
+                HgGraphWebviewProvider.viewId, this.graphWebview)
+        );
 
         // wiring for repositories detected later (workspace folder added)
         const wireRepo = (repo: HgRepository): void => {
             // graph reload on external commit/update (dirstate parent change)
-            repo.onChangeParents = () => { void this.graphTree?.refresh(); };
+            repo.onChangeParents = () => { void this.graphWebview?.refresh(); };
         };
 
         for (const folder of folders) {
@@ -155,7 +144,7 @@ export class HgExtension implements vscode.Disposable {
             );
         }
 
-        void this.graphTree.refresh();
+        void this.graphWebview.refresh();
         this.updateContext();
 
         this.registerCommands(context);
@@ -220,61 +209,58 @@ export class HgExtension implements vscode.Disposable {
                 })
             );
 
-        // these commands serve both positional calls (tests, API) and
-        // view/item/context menu calls (they receive a HgTreeItem)
+        // these commands serve positional calls (tests, API, command palette)
+        // and plain commit objects ({ root, rev, node, desc })
         cmd('hg.showRevisionDetails', async (arg: unknown, rev?: number, node?: string) => {
-            if (arg instanceof HgTreeItem && arg.data.kind === 'commit') {
-                await showRevisionDetails(this.hgPath, arg.data.root, arg.data.rev, arg.data.node);
-                return;
-            }
-            if (typeof arg === 'string' && rev !== undefined && node !== undefined) {
-                await showRevisionDetails(this.hgPath, arg, rev, node);
-            }
+            const c = resolveCommitArg(this.getRepo(undefined)?.root, arg, rev, node);
+            if (!c) { return; }
+            await showRevisionDetails(this.hgPath, c.root, c.rev, c.node);
         });
 
         cmd('hg.showRevisionDiff', async (arg: unknown, rev?: number, node?: string) => {
-            if (arg instanceof HgTreeItem && arg.data.kind === 'commit') {
-                await showRevisionDiff(this.hgPath, arg.data.root, arg.data.rev, arg.data.node);
-                return;
-            }
-            if (typeof arg === 'string' && rev !== undefined && node !== undefined) {
-                await showRevisionDiff(this.hgPath, arg, rev, node);
-            }
+            const c = resolveCommitArg(this.getRepo(undefined)?.root, arg, rev, node);
+            if (!c) { return; }
+            await showRevisionDiff(this.hgPath, c.root, c.rev, c.node);
         });
 
         cmd('hg.showFileDiffAtRevision', (root: string, relPath: string, rev: number, node: string, status: string) =>
             showFileDiffAtRevision(this.hgPath, root, relPath, rev, node, status));
 
         cmd('hg.updateToRevision', async (arg: unknown, rev?: number) => {
-            const root = arg instanceof HgTreeItem && arg.data.kind === 'commit'
-                ? arg.data.root
+            const root = arg && typeof arg === 'object' && 'root' in arg
+                ? (arg as { root: unknown }).root
                 : arg;
-            const target = arg instanceof HgTreeItem && arg.data.kind === 'commit'
-                ? arg.data.rev
+            const target = arg && typeof arg === 'object' && 'rev' in arg
+                ? (arg as { rev: unknown }).rev
                 : rev;
-            if (typeof root !== 'string' || target === undefined) { return; }
+            if (typeof root !== 'string' || typeof target !== 'number') { return; }
             await updateToRevision(this.hgPath, root, target);
             await Promise.all(this._repositories.map(r => r.refresh()));
             this.fireChange();
         });
 
         cmd('hg.copyCommitHash', async (arg: unknown) => {
-            const data = arg instanceof HgTreeItem && arg.data.kind === 'commit' ? arg.data : undefined;
-            if (!data) { return; }
-            await vscode.env.clipboard.writeText(data.node);
+            const node = typeof arg === 'string'
+                ? arg
+                : (arg && typeof arg === 'object' && 'node' in arg)
+                    ? (arg as { node: unknown }).node : undefined;
+            if (typeof node !== 'string' || !node) { return; }
+            await vscode.env.clipboard.writeText(node);
         });
 
         cmd('hg.copyCommitMessage', async (arg: unknown) => {
-            const data = arg instanceof HgTreeItem && arg.data.kind === 'commit' ? arg.data : undefined;
-            if (!data) { return; }
+            const desc = typeof arg === 'string'
+                ? arg
+                : (arg && typeof arg === 'object' && 'desc' in arg)
+                    ? (arg as { desc: unknown }).desc : undefined;
+            if (typeof desc !== 'string') { return; }
             // first line only, like Git's 'Copy Subject'
-            const subject = data.desc.split('\n')[0].trim();
-            await vscode.env.clipboard.writeText(subject);
+            await vscode.env.clipboard.writeText(desc.split('\n')[0].trim());
         });
 
         // expand the newest commit in the Graph view (badge visual check)
         cmd('hg.graph.revealLatest', async () => {
-            await this.graphTree?.revealLatestCommit();
+            await this.graphWebview?.revealLatest();
         });
 
         // branch quick pick (row badge command / command palette)
@@ -459,8 +445,8 @@ export class HgExtension implements vscode.Disposable {
         return this._repositories;
     }
 
-    historyGraph(): HgGraphTree | undefined {
-        return this.graphTree;
+    historyGraph(): HgGraphWebviewProvider | undefined {
+        return this.graphWebview;
     }
 
     /** Resolve which repository a command targets (arg may be repo/group/resource) */
@@ -477,8 +463,7 @@ export class HgExtension implements vscode.Disposable {
     }
 
     dispose(): void {
-        this.graphTreeView?.dispose();
-        this.graphTree?.dispose();
+        this.graphWebview?.dispose();
         this.changeEmitter.dispose();
         for (const r of this._repositories) { r.dispose(); }
         this._repositories = [];
@@ -506,10 +491,29 @@ function collectUris(args: unknown[]): vscode.Uri[] {
 
 let extension: HgExtension | undefined;
 
+function resolveCommitArg(
+    defaultRoot: string | undefined,
+    arg: unknown,
+    rev?: number,
+    node?: string
+): { root: string; rev: number; node: string } | undefined {
+    if (typeof arg === 'string' && rev !== undefined && node) {
+        return { root: arg, rev, node };
+    }
+    if (arg && typeof arg === 'object' && 'rev' in arg && 'node' in arg) {
+        const obj = arg as { root?: unknown; rev: unknown; node: unknown };
+        const root = typeof obj.root === 'string' ? obj.root : defaultRoot;
+        if (root && typeof obj.rev === 'number' && typeof obj.node === 'string') {
+            return { root, rev: obj.rev, node: obj.node };
+        }
+    }
+    return undefined;
+}
+
 export interface HgExtensionApi {
     repositories(): HgRepository[];
-    /** The "Graph" native tree view in the Source Control area (rows()/changedFiles()) */
-    historyGraph(): HgGraphTree | undefined;
+    /** The "Graph" webview view in the Source Control area (rows()/changedFiles()) */
+    historyGraph(): HgGraphWebviewProvider | undefined;
 }
 
 export async function activate(context: vscode.ExtensionContext): Promise<HgExtensionApi> {

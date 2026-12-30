@@ -158,6 +158,7 @@
         {
           "id": "hg.graph",
           "name": "Graph",
+          "type": "webview",
           "icon": "$(git-graph)",
           "when": "hg.repoCount >= 1 && config.hg.showGraphInView != false"
         }
@@ -169,33 +170,6 @@
           "command": "hg.refresh",
           "group": "navigation",
           "when": "view == hg.graph"
-        }
-      ],
-      "view/item/context": [
-        {
-          "command": "hg.showRevisionDetails",
-          "when": "view == hg.graph && viewItem == hg.commit",
-          "group": "1_details"
-        },
-        {
-          "command": "hg.showRevisionDiff",
-          "when": "view == hg.graph && viewItem == hg.commit",
-          "group": "1_details"
-        },
-        {
-          "command": "hg.updateToRevision",
-          "when": "view == hg.graph && viewItem == hg.commit",
-          "group": "2_update"
-        },
-        {
-          "command": "hg.copyCommitHash",
-          "when": "view == hg.graph && viewItem == hg.commit",
-          "group": "3_copy"
-        },
-        {
-          "command": "hg.copyCommitMessage",
-          "when": "view == hg.graph && viewItem == hg.commit",
-          "group": "3_copy"
         }
       ],
       "editor/title": [
